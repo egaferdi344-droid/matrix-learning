@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="MATRIX LEARNING — Ruang belajar interaktif untuk memahami konsep, operasi, determinan, dan invers matriks. Understand. Explore. Master." />
+  <title>MATRIX LEARNING — Understand. Explore. Master.</title>
+
+  <!-- Typography: Fredoka (friendly display) + Plus Jakarta Sans (body) -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+
+  <!-- KaTeX for crisp math rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous" />
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" crossorigin="anonymous"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js" crossorigin="anonymous"></script>
+
+  <!-- Pure CSS3 Stylesheets -->
+  <link rel="stylesheet" href="/css/style.css" />
+  <link rel="stylesheet" href="/css/components.css" />
+  <link rel="stylesheet" href="/css/playful.css" />
+  <link rel="stylesheet" href="/css/responsive.css" />
+</head>
+<body>
+  <a href="#main-content" class="skip-link">Lewati ke konten utama</a>
+
+  <!-- Mobile Sidebar Backdrop -->
+  <div id="sidebar-backdrop" class="sidebar-backdrop" aria-hidden="true"></div>
+
+  <div class="app-shell" id="app-shell">
+    <!-- Persistent Sidebar Navigation -->
+    <aside class="sidebar" id="sidebar" aria-label="Navigasi pembelajaran">
+      <div class="sidebar-header">
+        <a href="#/beranda" class="brand" aria-label="Beranda MATRIX LEARNING">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <rect width="36" height="36" rx="9" fill="#14213D"/>
+              <path d="M11 8H8.5C7.95 8 7.5 8.45 7.5 9V27C7.5 27.55 7.95 28 8.5 28H11" stroke="#60A5FA" stroke-width="2.2" stroke-linecap="round"/>
+              <path d="M25 8H27.5C28.05 8 28.5 8.45 28.5 9V27C28.5 27.55 28.05 28 27.5 28H25" stroke="#60A5FA" stroke-width="2.2" stroke-linecap="round"/>
+              <rect x="13" y="12" width="4" height="4" rx="1" fill="#FFFFFF"/>
+              <rect x="19" y="12" width="4" height="4" rx="1" fill="#93C5FD"/>
+              <rect x="13" y="18" width="4" height="4" rx="1" fill="#93C5FD"/>
+              <rect x="19" y="18" width="4" height="4" rx="1" fill="#FFFFFF"/>
+              <circle cx="15" cy="24.5" r="1.2" fill="#3B82F6"/>
+              <circle cx="21" cy="24.5" r="1.2" fill="#3B82F6"/>
+            </svg>
+          </span>
+          <span class="brand-text">
+            <span class="brand-name">MATRIX LEARNING</span>
+            <span class="brand-tagline">Understand. Explore. Master.</span>
+          </span>
+        </a>
+        <button type="button" class="icon-btn sidebar-close" id="sidebar-close" aria-label="Tutup menu navigasi">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+
+      <div class="sidebar-search-wrap">
+        <button type="button" class="sidebar-search-btn" id="open-search-sidebar" aria-label="Cari materi, rumus, atau definisi">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          <span>Cari materi...</span>
+          <kbd>Ctrl K</kbd>
+        </button>
+      </div>
+
+      <nav class="sidebar-nav" id="sidebar-nav">
+        <div class="nav-group">
+          <div class="nav-group-label">Mulai</div>
+          <a href="#/beranda" class="nav-link" data-route="beranda">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+            <span>Beranda</span>
+          </a>
+          <a href="#/petunjuk" class="nav-link" data-route="petunjuk">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
+            <span>Petunjuk Belajar</span>
+          </a>
+          <a href="#/tujuan" class="nav-link" data-route="tujuan">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg>
+            <span>Tujuan Pembelajaran</span>
+          </a>
+        </div>
+
+        <div class="nav-group">
+          <div class="nav-group-label">Materi (6 Modul)</div>
+          <div id="sidebar-modules-list"></div>
+        </div>
+
+        <div class="nav-group">
+          <div class="nav-group-label">Eksplorasi &amp; Evaluasi</div>
+          <a href="#/matrix-lab" class="nav-link" data-route="matrix-lab">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
+            <span>Matrix Lab</span>
+            <span class="nav-badge">Main!</span>
+          </a>
+          <a href="#/flashcard" class="nav-link" data-route="flashcard">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="15" height="13" rx="2"/><path d="M7 6V4a2 2 0 0 1 2-2h11a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2h-3"/></svg>
+            <span>Flashcard 3D</span>
+            <span class="nav-badge badge-pink">Seru</span>
+          </a>
+          <a href="#/kuis" class="nav-link" data-route="kuis">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+            <span>Kuis Modul</span>
+          </a>
+          <a href="#/evaluasi" class="nav-link" data-route="evaluasi">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+            <span>Evaluasi Akhir</span>
+          </a>
+          <a href="#/progres" class="nav-link" data-route="progres">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+            <span>Progres Belajar</span>
+          </a>
+          <a href="#/ai-tutor" class="nav-link" data-route="ai-tutor">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+            <span>AI Tutor</span>
+          </a>
+        </div>
+      </nav>
+
+      <div class="sidebar-footer">
+        <a href="#/progres" class="sidebar-progress-card" id="sidebar-progress-card" aria-label="Lihat detail progres belajar">
+          <div class="mini-ring" aria-hidden="true">
+            <svg viewBox="0 0 40 40">
+              <circle class="ring-track" cx="20" cy="20" r="16" />
+              <circle class="ring-fill" id="sidebar-ring-fill" cx="20" cy="20" r="16" stroke-dasharray="100.53" stroke-dashoffset="100.53" />
+            </svg>
+            <span class="mini-ring-text" id="sidebar-ring-text">0%</span>
+          </div>
+          <div class="sidebar-progress-info">
+            <div class="sidebar-progress-title" id="sidebar-level-title">Lv. 1 · Penjelajah</div>
+            <div class="sidebar-progress-sub" id="sidebar-progress-sub">0 XP · 0/6 modul</div>
+          </div>
+        </a>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <div class="main-wrap">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button type="button" class="icon-btn mobile-menu-btn" id="mobile-menu-btn" aria-label="Buka menu navigasi" aria-expanded="false" aria-controls="sidebar">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+          </button>
+          <div class="topbar-title-group">
+            <span class="topbar-eyebrow" id="topbar-eyebrow">MATRIX LEARNING</span>
+            <h1 class="topbar-title" id="topbar-title">Beranda</h1>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <button type="button" class="icon-btn" id="open-search-topbar" aria-label="Cari materi" title="Cari materi (Ctrl+K)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          </button>
+          <button type="button" class="icon-btn focus-toggle-btn" id="focus-toggle-btn" aria-label="Aktifkan mode fokus" aria-pressed="false" title="Mode fokus">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
+          </button>
+          <button type="button" class="icon-btn" id="sound-toggle-btn" aria-label="Matikan atau nyalakan efek suara" title="Efek suara">
+            <svg class="icon-vol-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+            <svg class="icon-vol-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
+          </button>
+          <button type="button" class="icon-btn" id="theme-toggle-btn" aria-label="Ubah tema gelap atau terang" title="Ubah tema">
+            <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
+            <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+          </button>
+          <a href="#/progres" class="topbar-xp-pill" id="topbar-xp-pill" aria-label="Level dan XP kamu">
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+            <span id="topbar-xp-text">Lv.1 · 0 XP</span>
+          </a>
+          <a href="#/progres" class="topbar-progress-pill" id="topbar-progress-pill" aria-label="Persentase progres belajar">
+            <span class="pill-dot" aria-hidden="true"></span>
+            <span id="topbar-progress-text">0% Selesai</span>
+          </a>
+        </div>
+      </header>
+
+      <main class="main-content" id="main-content" tabindex="-1">
+        <!-- Ambient floating math shapes (purely decorative) -->
+        <div class="ambient-shapes" aria-hidden="true">
+          <span class="amb-shape s1">+</span>
+          <span class="amb-shape s2">[ ]</span>
+          <span class="amb-shape s3">×</span>
+          <span class="amb-shape s4">✦</span>
+          <span class="amb-shape s5">det</span>
+          <span class="amb-shape s6">○</span>
+          <span class="amb-shape s7">△</span>
+          <span class="amb-shape s8">I</span>
+        </div>
+        <div class="page-container" id="page-container">
+          <!-- Dynamic view content rendered here -->
+        </div>
+
+        <footer class="site-footer">
+          <div class="footer-inner">
+            <div class="footer-brand">
+              <strong>MATRIX LEARNING</strong>
+              <span>Understand. Explore. Master.</span>
+            </div>
+            <div class="footer-note">
+              Progres belajar disimpan secara lokal di browser Anda.
+            </div>
+          </div>
+        </footer>
+      </main>
+    </div>
+  </div>
+
+  <!-- Search Modal -->
+  <div class="modal-overlay" id="search-modal" role="dialog" aria-modal="true" aria-labelledby="search-modal-title" hidden>
+    <div class="modal-card search-modal-card">
+      <div class="search-input-row">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <label for="search-input" class="sr-only" id="search-modal-title">Cari materi pembelajaran</label>
+        <input type="search" id="search-input" placeholder="Cari definisi, jenis matriks, rumus, Sarrus, invers..." autocomplete="off" />
+        <button type="button" class="btn-ghost-sm" id="close-search-modal" aria-label="Tutup pencarian">Esc</button>
+      </div>
+      <div class="search-results" id="search-results" aria-live="polite"></div>
+    </div>
+  </div>
+
+  <!-- Confirm Modal (used for Reset Progress) -->
+  <div class="modal-overlay" id="confirm-modal" role="dialog" aria-modal="true" aria-labelledby="confirm-modal-title" hidden>
+    <div class="modal-card confirm-modal-card">
+      <h2 id="confirm-modal-title">Konfirmasi</h2>
+      <p id="confirm-modal-message"></p>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-secondary" id="confirm-cancel-btn">Batal</button>
+        <button type="button" class="btn btn-danger" id="confirm-ok-btn">Ya, Lanjutkan</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification Container -->
+  <div class="toast-container" id="toast-container" aria-live="polite" aria-atomic="true"></div>
+
+  <!-- Main Vanilla JS Entry (ES Module) -->
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>

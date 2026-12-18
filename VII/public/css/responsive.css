@@ -1,0 +1,174 @@
+/* ==========================================================================
+   MATRIX LEARNING — Responsive Media Queries
+   Targets: Desktop (>=1280px), Tablet (768px), Mobile (360–430px)
+   ========================================================================== */
+
+@media (max-width: 1120px) {
+  .features-strip {
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .stats-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .tutor-shell {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 960px) {
+  .sidebar {
+    transform: translateX(-100%);
+    box-shadow: var(--shadow-lg);
+  }
+
+  .sidebar.open {
+    transform: translateX(0);
+  }
+
+  .sidebar-close {
+    display: inline-flex;
+  }
+
+  .sidebar-backdrop.open {
+    display: block;
+  }
+
+  .main-wrap {
+    margin-left: 0;
+  }
+
+  .mobile-menu-btn {
+    display: inline-flex;
+  }
+
+  .focus-toggle-btn {
+    display: none;
+  }
+
+  .hero-grid {
+    grid-template-columns: 1fr;
+    gap: 28px;
+  }
+
+  .hero-visual {
+    order: -1;
+  }
+
+  .hero-matrix-stage {
+    max-width: 280px;
+  }
+
+  .split-layout,
+  .split-layout.equal {
+    grid-template-columns: 1fr;
+  }
+
+  .module-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 768px) {
+  .topbar {
+    padding: 0 14px;
+  }
+
+  .topbar-progress-pill {
+    display: none;
+  }
+
+  .page-container {
+    padding: 20px 16px 36px;
+  }
+
+  .hero {
+    padding: 28px 22px;
+    border-radius: var(--radius-lg);
+  }
+
+  .page-banner {
+    padding: 22px 20px;
+    border-radius: var(--radius-lg);
+  }
+
+  .banner-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .banner-illustration {
+    display: none;
+  }
+
+  .features-strip {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .example-card,
+  .lab-card,
+  .quiz-card {
+    padding: 16px;
+  }
+
+  .step-item {
+    grid-template-columns: 24px 1fr;
+    gap: 8px;
+  }
+
+  .step-num {
+    width: 24px;
+    height: 24px;
+    font-size: 0.72rem;
+  }
+
+  .matrix-input {
+    width: 48px;
+    height: 36px;
+    font-size: 0.84rem;
+  }
+
+  .chat-panel {
+    min-height: 440px;
+    max-height: 68vh;
+  }
+}
+
+@media (max-width: 440px) {
+  .features-strip {
+    grid-template-columns: 1fr;
+  }
+
+  .stats-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .hero-actions .btn {
+    width: 100%;
+  }
+
+  .hero-stats {
+    gap: 16px;
+  }
+
+  .hero-ornament-circle,
+  .hero-ornament-symbols {
+    display: none;
+  }
+
+  .matrix-input {
+    width: 42px;
+    height: 34px;
+    font-size: 0.8rem;
+  }
+
+  .im-cell {
+    min-width: 36px;
+    height: 34px;
+    font-size: 0.78rem;
+  }
+
+  .lab-operator-badge {
+    width: 32px;
+    height: 32px;
+    font-size: 1rem;
+  }
+}
