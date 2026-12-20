@@ -875,6 +875,56 @@ body {
   display: none;
 }
 
+.floating-screen-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 12px;
+  background: var(--blue-soft);
+  border-bottom: 1px solid var(--blue-soft-border);
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--blue);
+}
+
+.floating-screen-bar[hidden] {
+  display: none;
+}
+
+.floating-screen-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.floating-screen-clear {
+  border: none;
+  background: transparent;
+  color: var(--blue);
+  font-size: 1rem;
+  font-weight: 800;
+  line-height: 1;
+  padding: 0 4px;
+}
+
+body.maxi-pointing {
+  cursor: crosshair;
+}
+
+.maxi-point-hover {
+  outline: 2.5px dashed #0EA5E9 !important;
+  outline-offset: 4px;
+  background-color: rgba(14, 165, 233, 0.08) !important;
+  transition: outline-color 120ms ease, background-color 120ms ease;
+}
+
+.maxi-pointed-target {
+  outline: 2.5px solid #2563EB !important;
+  outline-offset: 4px;
+  box-shadow: 0 0 0 6px rgba(37, 99, 235, 0.14) !important;
+}
+
 .floating-ai-messages {
   flex: 1;
   overflow-y: auto;

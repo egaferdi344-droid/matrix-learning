@@ -29,11 +29,11 @@ export async function checkTutorStatus() {
   }
 }
 
-export async function askTutor(message, moduleId = "", history = []) {
+export async function askTutor(message, moduleId = "", history = [], screenContext = "") {
   const response = await fetch("/api/ai-tutor", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ message, moduleId, history }),
+    body: JSON.stringify({ message, moduleId, history, screenContext }),
   });
 
   const data = await response.json().catch(() => ({}));
@@ -391,6 +391,9 @@ export function initFloatingTutor() {
           </div>
         </div>
         <div class="floating-ai-head-actions">
+          <button type="button" class="icon-btn" id="floating-point-btn" aria-label="Tunjuk bagian layar agar Maxi melihatnya" aria-pressed="false" title="Tunjuk bagian layar">
+            ${ICONS.target}
+          </button>
           <button type="button" class="icon-btn" id="floating-voice-toggle" aria-label="Toggle suara robot" aria-pressed="${autoSpeak}" title="Suara lisan otomatis">
             ${autoSpeak ? ICONS.volumeOn : ICONS.volumeOff}
           </button>
@@ -407,9 +410,14 @@ export function initFloatingTutor() {
         <strong>AI Tutor belum dikonfigurasi.</strong> Pengelola perlu mengisi <code>GEMINI_API_KEY</code> di file <code>.env</code> server (Google AI Studio Free Tier). Tidak ada jawaban palsu.
       </div>
 
+      <div class="floating-screen-bar" id="floating-screen-bar" hidden>
+        <span class="floating-screen-text" id="floating-screen-text"></span>
+        <button type="button" class="floating-screen-clear" id="floating-screen-clear" aria-label="Hapus sorotan layar">×</button>
+      </div>
+
       <div class="floating-ai-messages" id="floating-ai-messages" aria-live="polite">
         <div class="chat-msg assistant" id="floating-ai-welcome">
-          Hai! Aku robot Maxi. Aktifkan <strong>Panggil "Maxi"</strong> atau tekan mikrofon untuk tanya lisan di halaman mana saja!
+          Hai! Klik tombol target di atas untuk <strong>menunjuk soal/rumus di layar</strong>, atau langsung tanya lewat suara maupun teks!
         </div>
       </div>
 
@@ -445,6 +453,10 @@ export function initFloatingTutor() {
   const bubbleEl = wrap.querySelector("#robot-bubble");
   const closeBtn = wrap.querySelector("#floating-ai-close");
   const clearBtn = wrap.querySelector("#floating-ai-clear");
+  const pointBtn = wrap.querySelector("#floating-point-btn");
+  const screenBar = wrap.querySelector("#floating-screen-bar");
+  const screenTextEl = wrap.querySelector("#floating-screen-text");
+  const screenClearBtn = wrap.querySelector("#floating-screen-clear");
   const voiceBtn = wrap.querySelector("#floating-voice-toggle");
   const micBtn = wrap.querySelector("#floating-mic-btn");
   const notice = wrap.querySelector("#floating-ai-notice");
@@ -468,6 +480,133 @@ export function initFloatingTutor() {
   let patrolPos = 0;
   let patrolDir = -1;
   const floatingHistory = [];
+
+  // Mode "Tunjuk di Layar" agar Maxi bisa melihat soal/rumus/teks yang ditunjuk pengguna
+  let isPointingMode = false;
+  let hoveredPointEl = null;
+  let lockedPointEl = null;
+  let pointedScreenContext = "";
+
+  const POINTABLE_SELECTOR =
+    ".quiz-card, .checkpoint-card, .example-card, .formula-panel, .callout-definition, .lab-card, .type-card, .table-wrap, .visual-box, .module-card, .flow-card, .content-section > p, .content-section li";
+
+  function extractReadableElementText(el) {
+    if (!el) return "";
+    const clone = el.cloneNode(true);
+    // Ganti elemen KaTeX dengan sumber LaTeX aslinya agar Maxi membaca rumus dengan akurat
+    clone.querySelectorAll(".katex").forEach((k) => {
+      const ann = k.querySelector('annotation[encoding="application/x-tex"]');
+      if (ann && ann.textContent) {
+        k.replaceWith(document.createTextNode(` $${ann.textContent.trim()}$ `));
+      }
+    });
+    // Jangan ikutkan kunci pembahasan yang masih tersembunyi (<details> tertutup)
+    clone.querySelectorAll("details:not([open])").forEach((d) => d.remove());
+    return (clone.textContent || "").replace(/\s+/g, " ").trim().slice(0, 1000);
+  }
+
+  function clearPointedTarget() {
+    if (lockedPointEl) {
+      lockedPointEl.classList.remove("maxi-pointed-target");
+      lockedPointEl = null;
+    }
+    pointedScreenContext = "";
+    screenBar.hidden = true;
+    screenTextEl.textContent = "";
+  }
+
+  function setPointedTarget(el) {
+    if (lockedPointEl) lockedPointEl.classList.remove("maxi-pointed-target");
+    lockedPointEl = el;
+    el.classList.add("maxi-pointed-target");
+    const isQuizOrEval = Boolean(el.closest(".quiz-card, .checkpoint-card"));
+    const raw = extractReadableElementText(el);
+    pointedScreenContext = isQuizOrEval
+      ? `[SOAL KUIS/LATIHAN YANG DITUNJUK — BIMBING BERTAHAP, JANGAN BOCORKAN JAWABAN AKHIR]\n${raw}`
+      : raw;
+    const preview = raw.length > 72 ? `${raw.slice(0, 72)}...` : raw;
+    screenTextEl.textContent = `Maxi melihat: "${preview}"`;
+    screenBar.hidden = false;
+    showBubble("Oke, aku lihat bagian ini! Mau tanya apa?", 3500);
+  }
+
+  function stopPointingMode() {
+    isPointingMode = false;
+    document.body.classList.remove("maxi-pointing");
+    pointBtn.setAttribute("aria-pressed", "false");
+    if (hoveredPointEl) {
+      hoveredPointEl.classList.remove("maxi-point-hover");
+      hoveredPointEl = null;
+    }
+  }
+
+  function findPointable(target) {
+    if (!target || wrap.contains(target)) return null;
+    const page = document.getElementById("page-container");
+    if (!page || !page.contains(target)) return null;
+    return target.closest(POINTABLE_SELECTOR);
+  }
+
+  document.addEventListener("pointermove", (e) => {
+    if (!isPointingMode) return;
+    const candidate = findPointable(e.target);
+    if (candidate !== hoveredPointEl) {
+      if (hoveredPointEl) hoveredPointEl.classList.remove("maxi-point-hover");
+      hoveredPointEl = candidate;
+      if (hoveredPointEl) hoveredPointEl.classList.add("maxi-point-hover");
+    }
+  });
+
+  document.addEventListener(
+    "click",
+    (e) => {
+      if (!isPointingMode) return;
+      if (wrap.contains(e.target)) return;
+      const candidate = findPointable(e.target);
+      if (candidate) {
+        e.preventDefault();
+        e.stopPropagation();
+        setPointedTarget(candidate);
+        stopPointingMode();
+        openPanel();
+      } else {
+        stopPointingMode();
+      }
+    },
+    true
+  );
+
+  // Deteksi otomatis teks yang diblok/disorot pengguna di halaman
+  document.addEventListener("mouseup", () => {
+    if (isPointingMode) return;
+    const sel = window.getSelection?.();
+    const txt = sel ? sel.toString().trim() : "";
+    if (txt.length >= 6 && txt.length <= 600 && !wrap.contains(sel.anchorNode)) {
+      const anchorEl = sel.anchorNode?.nodeType === 1 ? sel.anchorNode : sel.anchorNode?.parentElement;
+      const isQuiz = Boolean(anchorEl?.closest?.(".quiz-card, .checkpoint-card"));
+      pointedScreenContext = isQuiz
+        ? `[TEKS SOAL KUIS YANG DISOROT — BIMBING BERTAHAP, JANGAN BOCORKAN JAWABAN]\n${txt}`
+        : `[TEKS YANG DISOROT SISWA]\n${txt}`;
+      const preview = txt.length > 72 ? `${txt.slice(0, 72)}...` : txt;
+      screenTextEl.textContent = `Maxi melihat sorotan: "${preview}"`;
+      screenBar.hidden = false;
+    }
+  });
+
+  pointBtn.addEventListener("click", () => {
+    if (isPointingMode) {
+      stopPointingMode();
+      return;
+    }
+    isPointingMode = true;
+    document.body.classList.add("maxi-pointing");
+    pointBtn.setAttribute("aria-pressed", "true");
+    panel.hidden = true;
+    toggleBtn.setAttribute("aria-expanded", "false");
+    showBubble("Klik soal, rumus, atau teks di layar ya!", 0);
+  });
+
+  screenClearBtn.addEventListener("click", clearPointedTarget);
 
   // Posisi bebas (drag & drop) tersimpan lokal
   const POS_KEY = "matrix_learning_maxi_pos";
@@ -814,7 +953,7 @@ export function initFloatingTutor() {
 
     const loadingEl = appendMsg("assistant", "Maxi sedang berpikir...");
     try {
-      const answer = await askTutor(promptWithPage, currentModuleId, floatingHistory);
+      const answer = await askTutor(promptWithPage, currentModuleId, floatingHistory, pointedScreenContext);
       loadingEl.remove();
       appendMsg("assistant", answer);
       floatingHistory.push({ role: "user", text }, { role: "assistant", text: answer });
@@ -978,6 +1117,8 @@ export function initFloatingTutor() {
 
   return {
     syncRoute(path, sub) {
+      clearPointedTarget();
+      stopPointingMode();
       wrap.hidden = path === "ai-tutor";
       if (path === "materi") {
         const modNum = Number(sub) || 1;

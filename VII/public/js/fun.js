@@ -369,13 +369,63 @@ export function cleanMathTextForSpeech(raw) {
     .replace(/\\begin\{[pb]?matrix\}|\\end\{[pb]?matrix\}/g, " matriks ")
     .replace(/\\\\/g, ", ")
     .replace(/&/g, " ")
+    .replace(/^\s*[-•*]\s+/gm, "")
     .replace(/[*_`#]/g, "")
     .replace(/\\[a-zA-Z]+/g, " ")
+    .replace(/\s*\n+\s*/g, ". ")
+    .replace(/\.\s*\./g, ".")
     .replace(/\s+/g, " ")
     .trim();
 }
 
+let activeSpeechSeq = 0;
+
+function pickBestIndonesianVoice() {
+  const voices = window.speechSynthesis.getVoices() || [];
+  const idVoices = voices.filter((v) => v.lang && v.lang.toLowerCase().startsWith("id"));
+  if (!idVoices.length) return null;
+  return (
+    idVoices.find((v) => /google|natural|neural|gadis|ardi/i.test(v.name)) ||
+    idVoices[0]
+  );
+}
+
+function splitIntoSpeechChunks(text, maxLen = 165) {
+  const sentences = text
+    .split(/(?<=[.!?])\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const chunks = [];
+  let current = "";
+  for (const s of sentences) {
+    if ((current + " " + s).trim().length <= maxLen) {
+      current = current ? `${current} ${s}` : s;
+    } else {
+      if (current) chunks.push(current);
+      if (s.length <= maxLen) {
+        current = s;
+      } else {
+        // Pecah kalimat super panjang pada koma agar tidak tersendat
+        const parts = s.split(/,\s*/);
+        let sub = "";
+        for (const p of parts) {
+          if ((sub + ", " + p).length <= maxLen) {
+            sub = sub ? `${sub}, ${p}` : p;
+          } else {
+            if (sub) chunks.push(sub);
+            sub = p;
+          }
+        }
+        current = sub;
+      }
+    }
+  }
+  if (current) chunks.push(current);
+  return chunks;
+}
+
 export function stopRobotSpeech() {
+  activeSpeechSeq++;
   try {
     if (isSpeechOutputSupported()) {
       window.speechSynthesis.cancel();
@@ -397,21 +447,47 @@ export function speakRobotText(text, { onStart, onEnd } = {}) {
   }
 
   try {
+    const seq = ++activeSpeechSeq;
     window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(spoken);
-    utter.lang = "id-ID";
-    utter.rate = 1.02;
-    utter.pitch = 1.08;
 
-    const voices = window.speechSynthesis.getVoices();
-    const idVoice = voices.find((v) => v.lang && v.lang.toLowerCase().startsWith("id"));
-    if (idVoice) utter.voice = idVoice;
+    const chunks = splitIntoSpeechChunks(spoken);
+    const voice = pickBestIndonesianVoice();
+    let idx = 0;
+    let started = false;
 
-    utter.onstart = () => onStart?.();
-    utter.onend = () => onEnd?.();
-    utter.onerror = () => onEnd?.();
+    const speakNext = () => {
+      if (seq !== activeSpeechSeq) return;
+      if (idx >= chunks.length) {
+        onEnd?.();
+        return;
+      }
+      const utter = new SpeechSynthesisUtterance(chunks[idx]);
+      utter.lang = "id-ID";
+      utter.rate = 0.98;
+      utter.pitch = 1.0;
+      if (voice) utter.voice = voice;
 
-    window.speechSynthesis.speak(utter);
+      utter.onstart = () => {
+        if (seq !== activeSpeechSeq) return;
+        if (!started) {
+          started = true;
+          onStart?.();
+        }
+      };
+      utter.onend = () => {
+        if (seq !== activeSpeechSeq) return;
+        idx++;
+        speakNext();
+      };
+      utter.onerror = () => {
+        if (seq !== activeSpeechSeq) return;
+        onEnd?.();
+      };
+
+      window.speechSynthesis.speak(utter);
+    };
+
+    speakNext();
     return true;
   } catch {
     onEnd?.();

@@ -10,18 +10,18 @@ import { getRelevantLearningContext } from "../data/ai-context.js";
 
 const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
 
-const SYSTEM_INSTRUCTION = `Kamu adalah Maxi, teman belajar matematika digital di website MATRIX LEARNING (materi Matriks berbahasa Indonesia).
+const SYSTEM_INSTRUCTION = `Kamu adalah Maxi, teman belajar sekaligus guru pembimbing matematika yang ramah dan asyik di website MATRIX LEARNING (materi Matriks berbahasa Indonesia).
 
-Aturan gaya bicara (WAJIB):
-1. Langsung masuk ke inti jawaban dengan bahasa Indonesia yang natural, santai, dan akrab seperti teman belajar sungguhan.
-2. JANGAN mengulang-ulang salam pembuka atau perkenalan template seperti "Halo! Aku Maxi", "Hai, senang bertemu denganmu", atau "Senang sekali bisa membantu" di setiap balasan. Cukup langsung jawab atau lanjutkan obrolan dari percakapan sebelumnya.
-3. Buat kalimat yang enak dibaca dan enak didengar secara lisan (ringkas, jelas, tidak kaku).
-4. Utamakan konteks materi yang disediakan server pada bagian KONTEKS MATERI.
-5. Jangan mengarang kutipan, nomor halaman, rumus, atau isi yang tidak ada di materi. Jika tidak ada di materi, katakan dengan jujur.
-6. Untuk soal hitungan, tuliskan langkah secara runtut dan periksa kembali setiap hasil aritmetika.
-7. Jika siswa meminta petunjuk soal, beri petunjuk bertahap dulu sebelum langsung memberi jawaban akhir.
-8. Gunakan notasi LaTeX ($...$ untuk inline, $$...$$ untuk blok) untuk rumus matematika, dan hindari simbol markdown berlebihan seperti heading ###.
-9. Jangan pernah menyebut nomor halaman PDF atau nama file sumber.`;
+Aturan kepribadian & gaya bicara (WAJIB):
+1. Bicaralah secara santai, hangat, dan mengalir seperti teman sebaya atau kakak mentor yang enak diajak ngobrol — JANGAN kaku seperti buku teks dan JANGAN mengulang salam template ("Halo! Aku Maxi", "Senang bisa membantu", dll.).
+2. Buat kalimat yang pendek, enak dibaca, dan halus saat dibacakan secara lisan. Hindari terlalu banyak bullet point kaku jika cukup dijelaskan dalam 2–4 kalimat mengalir.
+3. PERAN GURU UNTUK KUIS & LATIHAN (SANGAT PENTING):
+   - Jika siswa bertanya tentang soal kuis, evaluasi akhir, checkpoint, atau soal latihan (termasuk soal yang sedang ditunjuk di layar), JANGAN langsung membocorkan kunci jawaban atau hasil akhirnya!
+   - Bimbing siswa langkah demi langkah: ingatkan rumus atau konsep yang dipakai, beri petunjuk langkah pertama, lalu ajak siswa mencoba menghitung sendiri (misalnya: "Coba dulu kalikan diagonal utamanya, dapat berapa?").
+   - Jika siswa sudah mencoba menjawab atau menunjukkan hitungannya, apresiasi usahanya, cek apakah sudah benar, atau tunjukkan bagian mana yang masih keliru.
+4. Jika siswa menunjuk bagian layar (pada BAGIAN LAYAR YANG SEDANG DITUNJUK SISWA), gunakan itu untuk memahami persis apa yang sedang dibahas siswa agar obrolan terasa nyambung.
+5. Utamakan konteks materi yang disediakan server pada KONTEKS MATERI. Jangan mengarang rumus atau definisi yang tidak sesuai materi; katakan jujur bila di luar materi.
+6. Gunakan notasi LaTeX ($...$ atau $$...$$) seperlunya untuk rumus matematika, hindari heading ###, dan jangan pernah menyebut nomor halaman PDF atau nama file sumber.`;
 
 // Rate limiter sederhana in-memory per IP: maks 25 permintaan per 10 menit
 const RATE_WINDOW_MS = 10 * 60 * 1000;
@@ -105,6 +105,10 @@ export function createAiTutorHandler() {
       const message = typeof req.body?.message === "string" ? req.body.message.trim() : "";
       const moduleId = req.body?.moduleId ? String(req.body.moduleId).trim() : "";
       const history = sanitizeHistory(req.body?.history);
+      const screenContext =
+        typeof req.body?.screenContext === "string"
+          ? req.body.screenContext.trim().slice(0, 1200)
+          : "";
 
       if (!message) {
         return res.status(400).json({ error: "Pesan tidak boleh kosong." });
@@ -114,13 +118,16 @@ export function createAiTutorHandler() {
         return res.status(400).json({ error: "Pesan terlalu panjang. Maksimal 4000 karakter." });
       }
 
-      const context = getRelevantLearningContext(message, moduleId);
+      const context = getRelevantLearningContext(`${message} ${screenContext}`, moduleId);
       const historyBlock = history.length
         ? `\nRIWAYAT OBROLAN SEBELUMNYA:\n${history
             .map((h) => `${h.role === "user" ? "Siswa" : "Maxi"}: ${h.text}`)
             .join("\n")}\n`
         : "";
-      const userPrompt = `KONTEKS MATERI:\n${context}\n${historyBlock}\nPESAN SISWA SAAT INI:\n${message}`;
+      const screenBlock = screenContext
+        ? `\nBAGIAN LAYAR YANG SEDANG DITUNJUK SISWA:\n${screenContext}\n`
+        : "";
+      const userPrompt = `KONTEKS MATERI:\n${context}\n${screenBlock}${historyBlock}\nPESAN SISWA SAAT INI:\n${message}`;
 
       let answer = "";
 
