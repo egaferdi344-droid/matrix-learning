@@ -103,7 +103,7 @@ function extractReadySentences(buffer) {
       // Hindari memotong angka desimal atau penomoran singkat seperti "1. "
       const candidate = buffer.slice(start, i + 1).trim();
       const isNumberPrefix = /^\d+\.$/.test(candidate);
-      if (!isNumberPrefix && candidate.length >= 16) {
+      if (!isNumberPrefix && candidate.length >= 38) {
         sentences.push(candidate);
         start = i + 1;
       }
@@ -659,8 +659,7 @@ export function renderAiTutorPage(container, progress = null) {
         mode: activeMode,
         learningSummary,
         onDelta: (delta, partialText) => {
-          loadingEl.textContent = "";
-          renderAiMessageContent(loadingEl, partialText);
+          loadingEl.textContent = partialText.replace(/\[NAV:[^\]]+\]/g, "").trim();
           msgList.scrollTop = msgList.scrollHeight;
           if (speechPipeline) {
             ttsSentenceBuf += delta;
@@ -673,8 +672,17 @@ export function renderAiTutorPage(container, progress = null) {
         },
       });
 
-      loadingEl.remove();
-      appendMessage("assistant", answer);
+      loadingEl.textContent = "";
+      renderAiMessageContent(loadingEl, answer);
+      if (isSpeechOutputSupported() && answer) {
+        const speakBtn = document.createElement("button");
+        speakBtn.type = "button";
+        speakBtn.className = "msg-speak-btn";
+        speakBtn.innerHTML = `${ICONS.volumeOn}<span>Bacakan</span>`;
+        speakBtn.addEventListener("click", () => speakReply(answer));
+        loadingEl.appendChild(speakBtn);
+      }
+      msgList.scrollTop = msgList.scrollHeight;
       chatHistory.push({ role: "user", text: trimmed }, { role: "assistant", text: answer });
       if (chatHistory.length > 10) chatHistory.splice(0, chatHistory.length - 10);
 
@@ -895,20 +903,21 @@ export function initFloatingTutor(getProgress = null) {
     <section class="floating-ai-panel" id="floating-ai-panel" role="dialog" aria-label="Ngobrol dengan Robot AI Maxi" hidden>
       <div class="floating-ai-head">
         <div class="floating-ai-head-info">
-          <div id="floating-maxi-avatar">${getMaxiSvg("happy", 40)}</div>
-          <div>
-            <div class="floating-ai-title">Maxi · Teman AI</div>
-            <div class="floating-ai-sub" id="floating-ai-sub">Memeriksa koneksi...</div>
+          <div id="floating-maxi-avatar">${getMaxiSvg("happy", 28)}</div>
+          <div class="floating-ai-head-text">
+            <div class="floating-ai-title">Maxi</div>
+            <div class="floating-ai-sub" id="floating-ai-sub">Memeriksa...</div>
           </div>
         </div>
         <div class="floating-ai-head-actions">
+          <button type="button" class="icon-btn floating-stop-mini" id="floating-stop-speech-chip" hidden title="Hentikan suara Maxi">Stop</button>
           <button type="button" class="icon-btn" id="floating-point-btn" aria-label="Tunjuk bagian layar agar Maxi melihatnya" aria-pressed="false" title="Tunjuk bagian layar">
             ${ICONS.target}
           </button>
-          <button type="button" class="icon-btn" id="floating-wake-btn" aria-label="Toggle mode panggil nama Maxi" aria-pressed="${prefs.wakeModeEnabled}" title="Mode Panggil 'Maxi' (default mati)" style="width:auto;padding:0 6px;font-size:0.66rem;font-weight:700;">
-            ${prefs.wakeModeEnabled ? "Panggil: On" : "Panggil: Off"}
+          <button type="button" class="icon-btn floating-pill-btn" id="floating-wake-btn" aria-label="Toggle mode panggil nama Maxi" aria-pressed="${prefs.wakeModeEnabled}" title="Mode Panggil 'Maxi'">
+            ${prefs.wakeModeEnabled ? "Panggil" : "Panggil"}
           </button>
-          <button type="button" class="icon-btn" id="floating-style-btn" aria-label="Ganti gaya suara Maxi" title="Ganti gaya suara (Ceria / Hangat / Santai)" style="width:auto;padding:0 7px;font-size:0.68rem;font-weight:700;">
+          <button type="button" class="icon-btn floating-pill-btn" id="floating-style-btn" aria-label="Ganti gaya suara Maxi" title="Ganti gaya suara (Ceria / Hangat / Santai)">
             ${VOICE_STYLES[prefs.voiceStyle]?.label || "Ceria"}
           </button>
           <button type="button" class="icon-btn" id="floating-voice-toggle" aria-label="Toggle suara robot" aria-pressed="${prefs.autoSpeak}" title="Suara lisan otomatis">
@@ -943,13 +952,6 @@ export function initFloatingTutor(getProgress = null) {
         <div class="chat-msg assistant" id="floating-ai-welcome">
           Hai! Aku Maxi. Kamu bebas ngobrol santai, bercanda, tanya apa aja, atau klik ikon target di atas buat bahas soal di layar!
         </div>
-      </div>
-
-      <div class="floating-ai-quick" id="floating-ai-quick">
-        <button type="button" class="floating-quick-chip" data-mode="belajar" data-q="Jelaskan materi di halaman ini dengan bahasa sederhana.">Jelaskan halaman ini</button>
-        <button type="button" class="floating-quick-chip" data-mode="petunjuk" data-q="Beri petunjuk bertahap cara mengerjakannya tanpa membocorkan jawaban.">Petunjuk bertahap</button>
-        <button type="button" class="floating-quick-chip" data-mode="asisten" data-q="Rekomendasikan langkah belajarku selanjutnya di website ini.">Langkah selanjutnya</button>
-        <button type="button" class="floating-quick-chip" id="floating-stop-speech-chip" hidden>Hentikan Suara</button>
       </div>
 
       <form class="floating-ai-form" id="floating-ai-form">
@@ -1204,7 +1206,7 @@ export function initFloatingTutor(getProgress = null) {
   toggleBtn.addEventListener("pointercancel", finishDrag);
 
   function defaultSub() {
-    return isConfigured ? `Siap menemani · ${currentPageLabel}` : "Belum dikonfigurasi";
+    return isConfigured ? currentPageLabel : "Belum dikonfigurasi";
   }
 
   function showBubble(text, ms = 4200, helpTopic = "", extraAction = null) {
@@ -1250,7 +1252,7 @@ export function initFloatingTutor(getProgress = null) {
   function setMood(mood, subText) {
     if (currentMood !== mood) {
       currentMood = mood;
-      avatarEl.innerHTML = getMaxiSvg(mood, 40);
+      avatarEl.innerHTML = getMaxiSvg(mood, 28);
       btnAvatarEl.innerHTML = getMaxiSvg(mood, 82);
     }
     if (subText) subEl.textContent = subText;
@@ -1280,7 +1282,7 @@ export function initFloatingTutor(getProgress = null) {
     voiceBtn.innerHTML = prefs.autoSpeak ? ICONS.volumeOn : ICONS.volumeOff;
     styleBtn.textContent = VOICE_STYLES[prefs.voiceStyle]?.label || "Ceria";
     wakeBtn.setAttribute("aria-pressed", String(prefs.wakeModeEnabled));
-    wakeBtn.textContent = prefs.wakeModeEnabled ? "Panggil: On" : "Panggil: Off";
+    wakeBtn.textContent = "Panggil";
   }
 
   // Sinkronisasi state machine `maxiVoice` untuk Floating Maxi
@@ -1579,15 +1581,7 @@ export function initFloatingTutor(getProgress = null) {
   clearBtn.addEventListener("click", () => {
     maxiVoice.stopSpeech();
     floatingHistory.length = 0;
-    msgList.innerHTML = `<div class="chat-msg assistant">Obrolan dibersihkan. Pilih mode lalu tanya lagi secara lisan atau teks!</div>`;
-  });
-
-  wrap.querySelector("#floating-ai-quick").addEventListener("click", (e) => {
-    const chip = e.target.closest(".floating-quick-chip");
-    if (!chip || chip.id === "floating-stop-speech-chip") return;
-    if (chip.dataset.mode) setActiveMode(chip.dataset.mode);
-    input.value = chip.dataset.q;
-    input.focus();
+    msgList.innerHTML = `<div class="chat-msg assistant">Obrolan dibersihkan. Yuk ngobrol atau tanya apa aja!</div>`;
   });
 
   async function send(rawText, fromVoice = false) {
@@ -1642,13 +1636,12 @@ export function initFloatingTutor(getProgress = null) {
         mode: activeMode,
         learningSummary,
         onDelta: (delta, partialText) => {
-          loadingEl.textContent = "";
-          renderAiMessageContent(loadingEl, partialText);
+          const cleanPartial = partialText.replace(/\[NAV:[^\]]+\]/g, "").trim();
+          loadingEl.textContent = cleanPartial;
           msgList.scrollTop = msgList.scrollHeight;
           if (panel.hidden) {
-            const snippet = partialText.replace(/\[NAV:[^\]]+\]/g, "").trim();
-            if (snippet) {
-              showBubble(snippet.length > 96 ? `${snippet.slice(0, 96)}...` : snippet, 8000);
+            if (cleanPartial) {
+              showBubble(cleanPartial.length > 96 ? `${cleanPartial.slice(0, 96)}...` : cleanPartial, 8000);
             }
           } else {
             bubbleEl.hidden = true;
@@ -1664,8 +1657,17 @@ export function initFloatingTutor(getProgress = null) {
         },
       });
 
-      loadingEl.remove();
-      appendMsg("assistant", answer);
+      loadingEl.textContent = "";
+      renderAiMessageContent(loadingEl, answer);
+      if (isSpeechOutputSupported() && answer) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "msg-speak-btn";
+        b.innerHTML = `${ICONS.volumeOn}<span>Bacakan</span>`;
+        b.addEventListener("click", () => maxiVoice.speak(answer));
+        loadingEl.appendChild(b);
+      }
+      msgList.scrollTop = msgList.scrollHeight;
       floatingHistory.push({ role: "user", text }, { role: "assistant", text: answer });
       if (floatingHistory.length > 10) floatingHistory.splice(0, floatingHistory.length - 10);
 

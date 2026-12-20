@@ -1935,3 +1935,100 @@ body.maxi-pointing {
     grid-template-columns: 1fr;
   }
 }
+
+/* Compact Floating Chat Header & Single-Row Mode Bar */
+.floating-ai-head {
+  padding: 7px 10px !important;
+  gap: 6px !important;
+}
+
+.floating-ai-head-info {
+  gap: 7px !important;
+  flex: 1;
+  min-width: 0;
+}
+
+.floating-ai-head-text {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.floating-ai-title {
+  font-size: 0.84rem !important;
+  line-height: 1.15 !important;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.floating-ai-sub {
+  font-size: 0.66rem !important;
+  line-height: 1.2 !important;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.floating-ai-head-actions {
+  gap: 2px !important;
+  flex-shrink: 0;
+}
+
+.floating-ai-head .icon-btn {
+  width: 26px !important;
+  height: 26px !important;
+  padding: 0;
+}
+
+.floating-ai-head .icon-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+.floating-ai-head .floating-pill-btn {
+  width: auto !important;
+  padding: 0 6px !important;
+  font-size: 0.65rem !important;
+  font-weight: 700;
+  white-space: nowrap;
+  border-radius: 999px;
+}
+
+.floating-ai-head .floating-stop-mini {
+  width: auto !important;
+  padding: 0 7px !important;
+  font-size: 0.64rem !important;
+  font-weight: 700;
+  background: rgba(239, 68, 68, 0.9) !important;
+  color: #FFFFFF !important;
+  border-radius: 999px;
+}
+
+.floating-ai-head .floating-stop-mini[hidden] {
+  display: none !important;
+}
+
+.mode-chip-bar.compact {
+  flex-wrap: nowrap !important;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  padding: 5px 8px !important;
+  gap: 4px !important;
+}
+
+.mode-chip-bar.compact::-webkit-scrollbar {
+  display: none;
+}
+
+.mode-chip-bar.compact .mode-chip {
+  flex-shrink: 0;
+  white-space: nowrap;
+  padding: 2px 8px !important;
+  font-size: 0.68rem !important;
+}
+
+.floating-ai-form {
+  padding: 7px 9px !important;
+  gap: 6px !important;
+}

@@ -346,7 +346,7 @@ export const GEMINI_MALE_VOICES = [
 ];
 
 export const VOICE_STYLES = {
-  ceria: { label: "Ceria", pitch: 1.0, rateMultiplier: 1.05 },
+  ceria: { label: "Ceria", pitch: 1.0, rateMultiplier: 1.0 },
   hangat: { label: "Hangat", pitch: 0.94, rateMultiplier: 1.0 },
   santai: { label: "Santai", pitch: 0.88, rateMultiplier: 0.96 },
 };
@@ -364,7 +364,7 @@ export function getVoicePrefs() {
     geminiVoice: "Puck",
     voiceName: "",
     voiceStyle: "ceria",
-    rate: 1.12,
+    rate: 1.0,
   };
   if (!st) return memoryVoicePrefs ? { ...defaults, ...memoryVoicePrefs } : defaults;
 
@@ -382,7 +382,7 @@ export function getVoicePrefs() {
         geminiVoice: validGemini ? p.geminiVoice : "Puck",
         voiceName: typeof p.voiceName === "string" ? p.voiceName : "",
         voiceStyle: VOICE_STYLES[p.voiceStyle] ? p.voiceStyle : "ceria",
-        rate: Number.isFinite(p.rate) ? Math.min(1.4, Math.max(0.85, p.rate)) : 1.12,
+        rate: Number.isFinite(p.rate) ? Math.min(1.3, Math.max(0.85, p.rate)) : 1.0,
       };
     }
     // Migrasi preferensi lama bila ada
@@ -921,9 +921,10 @@ export function createMaxiVoiceSession({
       };
     }
 
-    // Mode Gemini TTS Streaming + Parallel Sentence Prefetch
-    const styleObj = VOICE_STYLES[prefs.voiceStyle] || VOICE_STYLES.ceria;
-    const playbackRate = Math.min(1.4, Math.max(0.85, (prefs.rate || 1.12) * styleObj.rateMultiplier));
+    // Mode Gemini TTS Streaming + Jitter Buffer halus (anti putus-putus) + Prefetch 1 kalimat ke depan
+    const rawRate = Number(prefs.rate) || 1.0;
+    // Gunakan 1.0x secara default agar stream PCM tidak underrun & suara cowok tidak berubah cempreng
+    const playbackRate = rawRate >= 0.95 && rawRate <= 1.15 ? 1.0 : Math.min(1.3, Math.max(0.85, rawRate));
     const controller = typeof AbortController === "function" ? new AbortController() : null;
     activeTtsAbort = controller;
 
@@ -937,12 +938,17 @@ export function createMaxiVoiceSession({
     let pumping = false;
     let nextStartTime = 0;
 
+    // Ambang jitter buffer: kumpulkan minimal ~220ms (10.560 byte @ 24kHz 16-bit mono) sebelum mulai putar,
+    // lalu gabungkan potongan kecil minimal ~140ms (6.720 byte) agar bebas suara patah-patah/klik
+    const INITIAL_PREBUFFER_BYTES = 10560;
+    const COALESCE_CHUNK_BYTES = 6720;
+
     const fetchTtsResponse = async (chunkText, attempt = 1) => {
       const res = await fetchFn("/api/tts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          text: chunkText.slice(0, 700),
+          text: chunkText.slice(0, 750),
           voice: prefs.geminiVoice || "Puck",
           style: prefs.voiceStyle || "ceria",
           stream: true,
@@ -960,25 +966,21 @@ export function createMaxiVoiceSession({
       return res;
     };
 
-    const schedulePcmBytes = (bytes, leftoverHolder) => {
-      if (!ctx || !bytes || !bytes.byteLength) return;
-      let buf = bytes;
-      if (leftoverHolder.byte !== null) {
-        const merged = new Uint8Array(1 + bytes.byteLength);
-        merged[0] = leftoverHolder.byte;
-        merged.set(bytes, 1);
-        buf = merged;
-        leftoverHolder.byte = null;
+    const mergeByteArrays = (chunks, totalBytes) => {
+      const out = new Uint8Array(totalBytes);
+      let offset = 0;
+      for (const c of chunks) {
+        out.set(c, offset);
+        offset += c.byteLength;
       }
-      if (buf.byteLength % 2 === 1) {
-        leftoverHolder.byte = buf[buf.byteLength - 1];
-        buf = buf.subarray(0, buf.byteLength - 1);
-      }
-      const sampleCount = buf.byteLength >> 1;
-      if (sampleCount === 0) return;
+      return out;
+    };
 
+    const schedulePcmBlock = (buf) => {
+      if (!ctx || !buf || buf.byteLength < 2) return;
+      const sampleCount = buf.byteLength >> 1;
       const floatData = new Float32Array(sampleCount);
-      const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+      const view = new DataView(buf.buffer, buf.byteOffset, sampleCount * 2);
       for (let i = 0; i < sampleCount; i++) {
         floatData[i] = view.getInt16(i * 2, true) / 32768;
       }
@@ -992,8 +994,9 @@ export function createMaxiVoiceSession({
       src.connect(ctx.destination);
 
       const now = ctx.currentTime;
-      if (nextStartTime < now + 0.015) {
-        nextStartTime = now + 0.015;
+      // Beri bantalan aman 90ms saat mulai atau setelah jeda jaringan agar tidak underrun
+      if (nextStartTime < now + 0.04) {
+        nextStartTime = now + 0.09;
       }
       src.start(nextStartTime);
       nextStartTime += audioBuffer.duration / playbackRate;
@@ -1029,12 +1032,11 @@ export function createMaxiVoiceSession({
     };
 
     const kickPrefetch = () => {
-      // Prefetch hingga 2 kalimat ke depan secara paralel
-      const maxIdx = Math.min(items.length - 1, playIdx + 2);
+      // Prefetch maksimal 1 kalimat berikutnya saja agar tidak kena throttling konkurensi Free Tier
+      const maxIdx = Math.min(items.length - 1, playIdx + 1);
       for (let i = playIdx; i <= maxIdx; i++) {
         if (!items[i].resPromise) {
           items[i].resPromise = fetchTtsResponse(items[i].text);
-          // Tangkap unhandled rejection bila kalimat masih menunggu giliran
           items[i].resPromise.catch(() => {});
         }
       }
@@ -1098,7 +1100,6 @@ export function createMaxiVoiceSession({
           kickPrefetch();
           const currentIndex = playIdx;
           const item = items[currentIndex];
-          setState(MAXI_STATES.SPEAKING);
 
           const res = await item.resPromise;
           if (seq !== speechSeq) return;
@@ -1114,16 +1115,50 @@ export function createMaxiVoiceSession({
               try { await ctx.resume(); } catch {}
             }
             const reader = res.body.getReader();
-            const leftoverHolder = { byte: null };
+            let pendingChunks = [];
+            let pendingBytes = 0;
+            let leftoverByte = null;
+            let sentencePrebuffered = false;
+
+            const flushPending = () => {
+              if (pendingBytes === 0 && leftoverByte === null) return;
+              let merged = mergeByteArrays(pendingChunks, pendingBytes);
+              pendingChunks = [];
+              pendingBytes = 0;
+              if (leftoverByte !== null) {
+                const withPrev = new Uint8Array(1 + merged.byteLength);
+                withPrev[0] = leftoverByte;
+                withPrev.set(merged, 1);
+                merged = withPrev;
+                leftoverByte = null;
+              }
+              if (merged.byteLength % 2 === 1) {
+                leftoverByte = merged[merged.byteLength - 1];
+                merged = merged.subarray(0, merged.byteLength - 1);
+              }
+              if (merged.byteLength >= 2) {
+                schedulePcmBlock(merged);
+              }
+            };
+
             while (true) {
               const { done, value } = await reader.read();
               if (seq !== speechSeq) {
                 try { reader.cancel(); } catch {}
                 return;
               }
-              if (done) break;
+              if (done) {
+                flushPending();
+                break;
+              }
               if (value && value.byteLength) {
-                schedulePcmBytes(value, leftoverHolder);
+                pendingChunks.push(value);
+                pendingBytes += value.byteLength;
+                const threshold = sentencePrebuffered ? COALESCE_CHUNK_BYTES : INITIAL_PREBUFFER_BYTES;
+                if (pendingBytes >= threshold) {
+                  sentencePrebuffered = true;
+                  flushPending();
+                }
               }
             }
             playIdx++;
