@@ -482,12 +482,15 @@ export function createTtsHandler() {
 
       const rawStyle = typeof req.body?.style === "string" ? req.body.style.trim().toLowerCase() : "ceria";
       const stylePrompt = TTS_STYLE_PROMPTS[rawStyle] || TTS_STYLE_PROMPTS.ceria;
-      const ttsModel = process.env.GEMINI_TTS_MODEL?.trim() || DEFAULT_GEMINI_TTS_MODEL;
+      const primaryTtsModel = process.env.GEMINI_TTS_MODEL?.trim() || DEFAULT_GEMINI_TTS_MODEL;
+      const fallbackTtsModel =
+        primaryTtsModel === "gemini-3.8-flash-lite-tts" ? "gemini-3.8-flash-tts" : "";
+      const candidateModels = fallbackTtsModel ? [primaryTtsModel, fallbackTtsModel] : [primaryTtsModel];
       const wantStream = req.body?.stream !== false;
 
       const client = getGeminiTtsClient(geminiKey);
-      const payload = {
-        model: ttsModel,
+      const buildPayload = (modelName) => ({
+        model: modelName,
         input: [
           {
             type: "user_input",
@@ -510,41 +513,58 @@ export function createTtsHandler() {
           speech_config: [{ voice }],
         },
         ...(wantStream ? { stream: true } : {}),
-      };
+      });
 
       if (wantStream) {
-        const ttsStream = await withTimeout(
-          client.interactions.create(payload),
-          TTS_REQUEST_TIMEOUT_MS
-        );
+        let lastErr = null;
+        for (const ttsModel of candidateModels) {
+          if (clientAborted || headersSent) break;
+          try {
+            const ttsStream = await withTimeout(
+              client.interactions.create(buildPayload(ttsModel)),
+              TTS_REQUEST_TIMEOUT_MS
+            );
 
-        const ttsIterator = ttsStream[Symbol.asyncIterator]();
-        const ttsDeadline = Date.now() + TTS_REQUEST_TIMEOUT_MS;
-        while (true) {
-          if (clientAborted) break;
-          const remainingMs = ttsDeadline - Date.now();
-          if (remainingMs <= 0) {
-            const err = new Error("Waktu tunggu audio Gemini TTS habis.");
-            err.code = "TIMEOUT";
-            throw err;
-          }
-          const { value: event, done } = await withTimeout(ttsIterator.next(), remainingMs);
-          if (done || clientAborted) break;
-          if (event?.event_type === "step.delta" && event?.delta?.type === "audio" && event?.delta?.data) {
-            const audioBuffer = Buffer.from(event.delta.data, "base64");
-            if (!audioBuffer.length) continue;
-            if (!headersSent) {
-              res.status(200);
-              res.setHeader("Content-Type", "audio/l16;rate=24000;channels=1");
-              res.setHeader("Cache-Control", "no-store");
-              res.setHeader("X-Maxi-TTS-Model", ttsModel);
-              res.flushHeaders?.();
-              headersSent = true;
+            const ttsIterator = ttsStream[Symbol.asyncIterator]();
+            const ttsDeadline = Date.now() + TTS_REQUEST_TIMEOUT_MS;
+            while (true) {
+              if (clientAborted) break;
+              const remainingMs = ttsDeadline - Date.now();
+              if (remainingMs <= 0) {
+                const err = new Error("Waktu tunggu audio Gemini TTS habis.");
+                err.code = "TIMEOUT";
+                throw err;
+              }
+              const { value: event, done } = await withTimeout(ttsIterator.next(), remainingMs);
+              if (done || clientAborted) break;
+              if (event?.event_type === "step.delta" && event?.delta?.type === "audio" && event?.delta?.data) {
+                const audioBuffer = Buffer.from(event.delta.data, "base64");
+                if (!audioBuffer.length) continue;
+                if (!headersSent) {
+                  res.status(200);
+                  res.setHeader("Content-Type", "audio/l16;rate=24000;channels=1");
+                  res.setHeader("Cache-Control", "no-store");
+                  res.setHeader("X-Maxi-TTS-Model", ttsModel);
+                  res.flushHeaders?.();
+                  headersSent = true;
+                }
+                res.write(audioBuffer);
+              }
             }
-            res.write(audioBuffer);
+
+            if (headersSent || clientAborted) {
+              if (!res.writableEnded) res.end();
+              return;
+            }
+            lastErr = new Error("Model Gemini TTS tidak mengembalikan audio.");
+          } catch (modelErr) {
+            if (headersSent) throw modelErr;
+            lastErr = modelErr;
+            console.warn(`Gemini TTS fallback dari ${ttsModel}:`, modelErr?.status || modelErr?.code || modelErr?.message);
           }
         }
 
+        if (lastErr) throw lastErr;
         if (!headersSent && !clientAborted) {
           return res.status(502).json({ error: "Model Gemini TTS tidak mengembalikan audio." });
         }
@@ -552,8 +572,9 @@ export function createTtsHandler() {
         return;
       }
 
+      const ttsModel = primaryTtsModel;
       const interaction = await withTimeout(
-        client.interactions.create(payload),
+        client.interactions.create(buildPayload(ttsModel)),
         TTS_REQUEST_TIMEOUT_MS
       );
       const audioBase64 = interaction?.output_audio?.data;
@@ -567,14 +588,22 @@ export function createTtsHandler() {
       return res.status(200).send(audioBuffer);
     } catch (error) {
       const code = error?.status || error?.code || "unknown";
-      console.error("Gemini TTS error status:", code);
+      console.error("Gemini TTS error status:", code, error?.message || "");
       if (headersSent || res.headersSent) {
         if (!res.writableEnded) res.end();
         return;
       }
       const httpCode = code === "TIMEOUT" ? 504 : code === 429 ? 429 : 502;
+      const safeErrMsg =
+        code === 429
+          ? "Kuota suara Gemini sementara penuh (429). Tunggu sebentar ya."
+          : code === "TIMEOUT"
+          ? "Waktu tunggu suara Gemini habis (504)."
+          : code === 401 || code === 403
+          ? `API key tidak diizinkan untuk Gemini TTS (${code}).`
+          : `Gagal menghasilkan suara Gemini TTS (${code}).`;
       return res.status(httpCode).json({
-        error: "Gagal menghasilkan suara Gemini TTS.",
+        error: safeErrMsg,
       });
     }
   };

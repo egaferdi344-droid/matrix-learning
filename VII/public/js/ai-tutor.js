@@ -103,7 +103,7 @@ function extractReadySentences(buffer) {
       // Hindari memotong angka desimal atau penomoran singkat seperti "1. "
       const candidate = buffer.slice(start, i + 1).trim();
       const isNumberPrefix = /^\d+\.$/.test(candidate);
-      if (!isNumberPrefix && candidate.length >= 38) {
+      if (!isNumberPrefix && candidate.length >= 95) {
         sentences.push(candidate);
         start = i + 1;
       }
@@ -1659,8 +1659,10 @@ export function initFloatingTutor(getProgress = null) {
             if (fromVoice || Date.now() < convoActiveUntil) {
               convoActiveUntil = Date.now() + 120000;
             }
-            if (maxiVoice.getTtsDebugStatus?.()?.mode === "gemini-error") {
-              showBubble("Suara Gemini lagi sibuk, cek teks di obrolan ya.", 4000);
+            const ttsDbg = maxiVoice.getTtsDebugStatus?.();
+            if (ttsDbg?.mode === "gemini-error") {
+              const reason = ttsDbg.detail ? ` (${ttsDbg.detail})` : "";
+              showBubble(`Suara Gemini belum keluar${reason}.`, 4800);
             }
           },
         })

@@ -1269,8 +1269,8 @@ export function createMaxiVoiceSession({
         const cleaned = cleanMathTextForSpeech(rawSegment);
         if (!cleaned) return;
         lastSpokenClean = (lastSpokenClean ? `${lastSpokenClean} ${cleaned}` : cleaned).slice(-1600);
-        // Kalimat pertama dibuat lebih ringkas (<= 100 karakter) agar audio pertama keluar secepat mungkin
-        const maxLen = items.length === 0 ? 100 : 185;
+        // Hemat kuota Free Tier: gabungkan hingga 260 karakter pada potongan pertama & 420 karakter berikutnya
+        const maxLen = items.length === 0 ? 260 : 420;
         const subChunks = splitIntoSpeechChunks(cleaned, maxLen);
         for (const ch of subChunks) {
           items.push({ text: ch, resPromise: null });
