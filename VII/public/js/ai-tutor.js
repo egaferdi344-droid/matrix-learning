@@ -196,7 +196,7 @@ export function renderAiTutorPage(container, progress = null) {
           </div>
           <div class="voice-setting-row">
             <label for="tutor-rate-range">Kecepatan Bicara (<span id="tutor-rate-val">${prefs.rate.toFixed(2)}×</span>)</label>
-            <input type="range" id="tutor-rate-range" min="0.8" max="1.25" step="0.05" value="${prefs.rate}" />
+            <input type="range" id="tutor-rate-range" min="0.85" max="1.4" step="0.05" value="${prefs.rate}" />
           </div>
         </div>
         <div class="voice-setting-checks">

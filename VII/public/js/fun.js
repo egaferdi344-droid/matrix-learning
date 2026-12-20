@@ -346,9 +346,9 @@ export const GEMINI_MALE_VOICES = [
 ];
 
 export const VOICE_STYLES = {
-  ceria: { label: "Ceria", pitch: 1.0, rateMultiplier: 1.03 },
-  hangat: { label: "Hangat", pitch: 0.94, rateMultiplier: 0.99 },
-  santai: { label: "Santai", pitch: 0.88, rateMultiplier: 0.95 },
+  ceria: { label: "Ceria", pitch: 1.0, rateMultiplier: 1.05 },
+  hangat: { label: "Hangat", pitch: 0.94, rateMultiplier: 1.0 },
+  santai: { label: "Santai", pitch: 0.88, rateMultiplier: 0.96 },
 };
 
 export function getVoicePrefs() {
@@ -361,7 +361,7 @@ export function getVoicePrefs() {
     geminiVoice: "Puck",
     voiceName: "",
     voiceStyle: "ceria",
-    rate: 1.0,
+    rate: 1.12,
   };
   if (!st) return defaults;
 
@@ -378,7 +378,7 @@ export function getVoicePrefs() {
         geminiVoice: validGemini ? p.geminiVoice : "Puck",
         voiceName: typeof p.voiceName === "string" ? p.voiceName : "",
         voiceStyle: VOICE_STYLES[p.voiceStyle] ? p.voiceStyle : "ceria",
-        rate: Number.isFinite(p.rate) ? Math.min(1.25, Math.max(0.8, p.rate)) : 1.0,
+        rate: Number.isFinite(p.rate) ? Math.min(1.4, Math.max(0.85, p.rate)) : 1.12,
       };
     }
     // Migrasi preferensi lama bila ada
@@ -401,7 +401,7 @@ export function saveVoicePrefs(patch) {
   if (!VOICE_STYLES[next.voiceStyle]) next.voiceStyle = "ceria";
   if (!GEMINI_MALE_VOICES.some((v) => v.id === next.geminiVoice)) next.geminiVoice = "Puck";
   next.ttsEngine = next.ttsEngine === "browser" ? "browser" : "gemini";
-  next.rate = Math.min(1.25, Math.max(0.8, Number(next.rate) || 1.0));
+  next.rate = Math.min(1.4, Math.max(0.85, Number(next.rate) || 1.12));
   getStorage()?.setItem(VOICE_PREFS_KEY, JSON.stringify(next));
   return next;
 }
@@ -730,7 +730,7 @@ export function createMaxiVoiceSession({
         cb();
       } catch {}
     }
-    scheduleWakeResume(900);
+    // Tidak membuka ulang mikrofon otomatis agar tidak memicu bunyi notif mic browser
   }
 
   function scheduleWakeResume(delayMs = 1100) {
@@ -774,7 +774,6 @@ export function createMaxiVoiceSession({
       lastSpokenEndedAt = Date.now();
       setState(MAXI_STATES.IDLE);
       cb?.();
-      scheduleWakeResume(1200);
     };
 
     const speakWithBrowserSynth = () => {
@@ -829,58 +828,100 @@ export function createMaxiVoiceSession({
     };
 
     if (canUseGemini) {
+      // Pecah kalimat pertama agar lebih pendek supaya suara cepat mulai, lalu prefetch kalimat berikutnya sambil diputar
+      const allChunks = splitIntoSpeechChunks(spoken.slice(0, 1400), 115);
+      const styleObj = VOICE_STYLES[prefs.voiceStyle] || VOICE_STYLES.ceria;
+      const playbackRate = Math.min(1.4, Math.max(0.85, (prefs.rate || 1.12) * styleObj.rateMultiplier));
       const controller = typeof AbortController === "function" ? new AbortController() : null;
       activeTtsAbort = controller;
       setState(MAXI_STATES.SPEAKING);
 
-      fetchFn("/api/tts", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          text: spoken.slice(0, 1400),
-          voice: prefs.geminiVoice || "Puck",
-          style: prefs.voiceStyle || "ceria",
-        }),
-        signal: controller?.signal,
-      })
-        .then((res) => {
+      const fetchChunkBlob = (chunkText) =>
+        fetchFn("/api/tts", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            text: chunkText,
+            voice: prefs.geminiVoice || "Puck",
+            style: prefs.voiceStyle || "ceria",
+          }),
+          signal: controller?.signal,
+        }).then((res) => {
           if (!res.ok) throw new Error(`TTS HTTP ${res.status}`);
           return res.blob();
-        })
-        .then((blob) => {
-          if (seq !== speechSeq) return;
-          const url = URL.createObjectURL(blob);
-          activeAudioUrl = url;
-          const audio = new AudioClass(url);
-          audio.playbackRate = Math.min(1.25, Math.max(0.8, prefs.rate || 1.0));
-          activeAudio = audio;
-
-          audio.onplay = () => {
-            if (seq !== speechSeq) return;
-            setState(MAXI_STATES.SPEAKING);
-            onStart?.();
-          };
-          audio.onended = () => finish();
-          audio.onerror = () => {
-            cleanupAudio();
-            speakWithBrowserSynth();
-          };
-
-          const playPromise = audio.play();
-          if (playPromise && typeof playPromise.catch === "function") {
-            playPromise.catch(() => {
-              if (seq !== speechSeq) return;
-              cleanupAudio();
-              speakWithBrowserSynth();
-            });
-          }
-        })
-        .catch(() => {
-          if (seq !== speechSeq) return;
-          cleanupAudio();
-          speakWithBrowserSynth();
         });
 
+      const prefetchCache = new Map();
+      const getChunkPromise = (i) => {
+        if (!prefetchCache.has(i)) {
+          prefetchCache.set(i, fetchChunkBlob(allChunks[i]));
+        }
+        return prefetchCache.get(i);
+      };
+
+      let startedOnce = false;
+      const playChunkIndex = (idx) => {
+        if (seq !== speechSeq) return;
+        if (idx >= allChunks.length) {
+          finish();
+          return;
+        }
+        // Prefetch potongan berikutnya di latar belakang agar transisi antar kalimat mulus tanpa jeda
+        if (idx + 1 < allChunks.length) {
+          getChunkPromise(idx + 1).catch(() => {});
+        }
+
+        getChunkPromise(idx)
+          .then((blob) => {
+            if (seq !== speechSeq) return;
+            if (activeAudioUrl) {
+              try { URL.revokeObjectURL(activeAudioUrl); } catch {}
+              activeAudioUrl = null;
+            }
+            const url = URL.createObjectURL(blob);
+            activeAudioUrl = url;
+            const audio = new AudioClass(url);
+            audio.playbackRate = playbackRate;
+            activeAudio = audio;
+
+            audio.onplay = () => {
+              if (seq !== speechSeq) return;
+              if (!startedOnce) {
+                startedOnce = true;
+                setState(MAXI_STATES.SPEAKING);
+                onStart?.();
+              }
+            };
+            audio.onended = () => {
+              if (seq !== speechSeq) return;
+              playChunkIndex(idx + 1);
+            };
+            audio.onerror = () => {
+              if (seq !== speechSeq) return;
+              cleanupAudio();
+              if (!startedOnce) speakWithBrowserSynth();
+              else finish();
+            };
+
+            const playPromise = audio.play();
+            if (playPromise && typeof playPromise.catch === "function") {
+              playPromise.catch(() => {
+                if (seq !== speechSeq) return;
+                cleanupAudio();
+                if (!startedOnce) speakWithBrowserSynth();
+                else finish();
+              });
+            }
+          })
+          .catch(() => {
+            if (seq !== speechSeq) return;
+            cleanupAudio();
+            if (!startedOnce) speakWithBrowserSynth();
+            else finish();
+          });
+      };
+
+      playChunkIndex(0);
       return true;
     }
 
@@ -976,7 +1017,6 @@ export function createMaxiVoiceSession({
           onFinal?.(cleaned);
         }
         onEnd?.(cleaned);
-        scheduleWakeResume(900);
       };
 
       rec.start();
@@ -1046,10 +1086,7 @@ export function createMaxiVoiceSession({
           activeRec = null;
           activeRecKind = null;
         }
-        if (wakeCallback && getVoicePrefs().wakeModeEnabled && wakeRetryCount < 2) {
-          wakeRetryCount++;
-          scheduleWakeResume(600);
-        }
+        // Tidak auto-restart diam-diam agar browser tidak terus membunyikan notif mic kebuka
       };
 
       rec.start();

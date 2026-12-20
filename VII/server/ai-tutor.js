@@ -22,10 +22,24 @@ export const ALLOWED_GEMINI_VOICES = new Set([
 ]);
 
 const TTS_STYLE_PROMPTS = {
-  ceria: "cheerful, upbeat, friendly young Indonesian male study buddy speaking naturally",
-  hangat: "warm, friendly, calm young Indonesian male tutor speaking naturally",
-  santai: "casual, relaxed, conversational young Indonesian male friend speaking naturally",
+  ceria: "lively, brisk, upbeat young Indonesian male study buddy speaking naturally at a conversational pace, not slow",
+  hangat: "warm, natural, fluid young Indonesian male tutor speaking at a steady conversational pace, not slow",
+  santai: "casual, friendly, snappy young Indonesian male friend chatting naturally",
 };
+
+let cachedGeminiTtsClient = null;
+let cachedGeminiTtsKey = "";
+
+function getGeminiTtsClient(apiKey) {
+  if (!cachedGeminiTtsClient || cachedGeminiTtsKey !== apiKey) {
+    cachedGeminiTtsClient = new GoogleGenAI({
+      apiKey,
+      httpOptions: { apiVersion: "v1beta" },
+    });
+    cachedGeminiTtsKey = apiKey;
+  }
+  return cachedGeminiTtsClient;
+}
 
 export const VALID_MODES = new Set([
   "belajar",
@@ -334,10 +348,7 @@ export function createTtsHandler() {
       const stylePrompt = TTS_STYLE_PROMPTS[rawStyle] || TTS_STYLE_PROMPTS.ceria;
       const ttsModel = process.env.GEMINI_TTS_MODEL?.trim() || DEFAULT_GEMINI_TTS_MODEL;
 
-      const client = new GoogleGenAI({
-        apiKey: geminiKey,
-        httpOptions: { apiVersion: "v1beta" },
-      });
+      const client = getGeminiTtsClient(geminiKey);
 
       const interaction = await withTimeout(
         client.interactions.create({
