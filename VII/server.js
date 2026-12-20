@@ -7,7 +7,7 @@ import express from "express";
 import dotenv from "dotenv";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { createAiTutorHandler, createAiTutorStatusHandler } from "./server/ai-tutor.js";
+import { createAiTutorHandler, createAiTutorStatusHandler, createTtsHandler } from "./server/ai-tutor.js";
 
 dotenv.config();
 
@@ -43,6 +43,7 @@ app.get("/api/health", (_req, res) => {
 
 app.get("/api/ai-tutor/status", createAiTutorStatusHandler());
 app.post("/api/ai-tutor", createAiTutorHandler());
+app.post("/api/tts", createTtsHandler());
 
 // Fallback ke index.html untuk SPA
 app.get("*", (req, res, next) => {

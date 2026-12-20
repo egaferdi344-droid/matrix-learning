@@ -9,7 +9,23 @@ import OpenAI from "openai";
 import { getRelevantLearningContext } from "../data/ai-context.js";
 
 const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
+const DEFAULT_GEMINI_TTS_MODEL = "gemini-3.8-flash-tts";
 const AI_REQUEST_TIMEOUT_MS = 25000;
+const TTS_REQUEST_TIMEOUT_MS = 20000;
+
+export const ALLOWED_GEMINI_VOICES = new Set([
+  "Puck",
+  "Achird",
+  "Fenrir",
+  "Charon",
+  "Orus",
+]);
+
+const TTS_STYLE_PROMPTS = {
+  ceria: "cheerful, upbeat, friendly young Indonesian male study buddy speaking naturally",
+  hangat: "warm, friendly, calm young Indonesian male tutor speaking naturally",
+  santai: "casual, relaxed, conversational young Indonesian male friend speaking naturally",
+};
 
 export const VALID_MODES = new Set([
   "belajar",
@@ -256,6 +272,117 @@ export function createAiTutorHandler() {
         httpCode = 429;
       }
       return res.status(httpCode).json({ error: safeMsg });
+    }
+  };
+}
+
+// Rate limiter terpisah untuk TTS agar tidak bentrok dengan kuota chat
+const ttsRateBucket = new Map();
+const TTS_RATE_MAX = 40;
+
+function checkTtsRateLimit(ip) {
+  const now = Date.now();
+  if (ttsRateBucket.size > 500) {
+    for (const [key, timestamps] of ttsRateBucket.entries()) {
+      const fresh = timestamps.filter((ts) => now - ts < RATE_WINDOW_MS);
+      if (fresh.length === 0) ttsRateBucket.delete(key);
+      else ttsRateBucket.set(key, fresh);
+    }
+  }
+  const entry = ttsRateBucket.get(ip) || [];
+  const recent = entry.filter((ts) => now - ts < RATE_WINDOW_MS);
+  if (recent.length >= TTS_RATE_MAX) {
+    ttsRateBucket.set(ip, recent);
+    return false;
+  }
+  recent.push(now);
+  ttsRateBucket.set(ip, recent);
+  return true;
+}
+
+/**
+ * Endpoint Text-to-Speech menggunakan model Gemini TTS (suara cowok natural).
+ * Mengembalikan audio WAV biner agar langsung diputar di browser.
+ */
+export function createTtsHandler() {
+  return async function ttsHandler(req, res) {
+    try {
+      const geminiKey = process.env.GEMINI_API_KEY?.trim() || "";
+      if (!geminiKey) {
+        return res.status(503).json({
+          error: "Gemini TTS belum dikonfigurasi: GEMINI_API_KEY belum diisi di server.",
+        });
+      }
+
+      const ip = req.ip || req.socket?.remoteAddress || "local";
+      if (!checkTtsRateLimit(ip)) {
+        return res.status(429).json({
+          error: "Terlalu banyak permintaan suara dalam waktu singkat.",
+        });
+      }
+
+      const text = typeof req.body?.text === "string" ? req.body.text.trim() : "";
+      if (!text) {
+        return res.status(400).json({ error: "Teks suara tidak boleh kosong." });
+      }
+      const clippedText = text.slice(0, 1400);
+
+      const rawVoice = typeof req.body?.voice === "string" ? req.body.voice.trim() : "Puck";
+      const voice = ALLOWED_GEMINI_VOICES.has(rawVoice) ? rawVoice : "Puck";
+
+      const rawStyle = typeof req.body?.style === "string" ? req.body.style.trim().toLowerCase() : "ceria";
+      const stylePrompt = TTS_STYLE_PROMPTS[rawStyle] || TTS_STYLE_PROMPTS.ceria;
+      const ttsModel = process.env.GEMINI_TTS_MODEL?.trim() || DEFAULT_GEMINI_TTS_MODEL;
+
+      const client = new GoogleGenAI({
+        apiKey: geminiKey,
+        httpOptions: { apiVersion: "v1beta" },
+      });
+
+      const interaction = await withTimeout(
+        client.interactions.create({
+          model: ttsModel,
+          input: [
+            {
+              type: "user_input",
+              content: [
+                {
+                  type: "text",
+                  text: clippedText,
+                  annotations: [
+                    {
+                      type: "speech_metadata",
+                      style: stylePrompt,
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+          response_format: { type: "audio" },
+          generation_config: {
+            speech_config: [{ voice }],
+          },
+        }),
+        TTS_REQUEST_TIMEOUT_MS
+      );
+
+      const audioBase64 = interaction?.output_audio?.data;
+      if (!audioBase64) {
+        return res.status(502).json({ error: "Model Gemini TTS tidak mengembalikan audio." });
+      }
+
+      const audioBuffer = Buffer.from(audioBase64, "base64");
+      res.setHeader("Content-Type", "audio/wav");
+      res.setHeader("Cache-Control", "no-store");
+      return res.status(200).send(audioBuffer);
+    } catch (error) {
+      const code = error?.status || error?.code || "unknown";
+      console.error("Gemini TTS error status:", code);
+      const httpCode = code === "TIMEOUT" ? 504 : code === 429 ? 429 : 502;
+      return res.status(httpCode).json({
+        error: "Gagal menghasilkan suara Gemini TTS.",
+      });
     }
   };
 }

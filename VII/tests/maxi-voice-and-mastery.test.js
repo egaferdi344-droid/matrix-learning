@@ -117,11 +117,14 @@ describe("Sistem Suara & State Machine Maxi", () => {
     assert.equal(scoreIndonesianFemaleVoice(voices[3]), -1);
   });
 
-  it("membersihkan tag [NAV:...] dan notasi matematika untuk pembacaan suara", () => {
-    const raw = "Determinan $2\\times 2$ adalah $ad - bc = 5$. [NAV:#/materi/5|Buka Modul 5]";
+  it("membersihkan tag [NAV:...] dan notasi matematika tanpa merusak kata ulang seperti sama-sama", () => {
+    const raw = "Sama-sama! Yuk pelan-pelan hitung determinan $2\\times 2$, rumusnya $ad - bc = 5$. [NAV:#/materi/5|Buka Modul 5]";
     const clean = cleanMathTextForSpeech(raw);
     assert.ok(!clean.includes("[NAV:"));
     assert.ok(!clean.includes("Buka Modul 5"));
+    assert.ok(clean.includes("Sama-sama"));
+    assert.ok(clean.includes("pelan-pelan"));
+    assert.ok(!clean.includes("Sama dikurangi sama"));
     assert.ok(clean.includes("kali"));
     assert.ok(clean.includes("dikurangi"));
     assert.ok(clean.includes("sama dengan"));

@@ -337,11 +337,18 @@ export const MAXI_STATES = Object.freeze({
   ERROR: "ERROR",
 });
 
-// Nilai pitch & rate dibuat realistis agar suara perempuan muda terdengar natural (tidak dibuat-buat)
+export const GEMINI_MALE_VOICES = [
+  { id: "Puck", label: "Puck — Cowok Ceria (Gemini)" },
+  { id: "Achird", label: "Achird — Cowok Ramah (Gemini)" },
+  { id: "Fenrir", label: "Fenrir — Cowok Antusias (Gemini)" },
+  { id: "Charon", label: "Charon — Cowok Tenang (Gemini)" },
+  { id: "Orus", label: "Orus — Cowok Tegas (Gemini)" },
+];
+
 export const VOICE_STYLES = {
-  ceria: { label: "Ceria", pitch: 1.12, rateMultiplier: 1.03 },
-  hangat: { label: "Hangat", pitch: 1.04, rateMultiplier: 0.99 },
-  santai: { label: "Santai", pitch: 0.96, rateMultiplier: 0.94 },
+  ceria: { label: "Ceria", pitch: 1.0, rateMultiplier: 1.03 },
+  hangat: { label: "Hangat", pitch: 0.94, rateMultiplier: 0.99 },
+  santai: { label: "Santai", pitch: 0.88, rateMultiplier: 0.95 },
 };
 
 export function getVoicePrefs() {
@@ -350,6 +357,8 @@ export function getVoicePrefs() {
     autoSpeak: true,
     proactiveVoice: false, // Default OFF: bubble visual saja agar Maxi tidak tiba-tiba bicara sendiri
     wakeModeEnabled: false, // Default OFF: diaktifkan eksplisit oleh pengguna
+    ttsEngine: "gemini", // "gemini" (suara cowok Gemini TTS) | "browser" (Web Speech API)
+    geminiVoice: "Puck",
     voiceName: "",
     voiceStyle: "ceria",
     rate: 1.0,
@@ -360,10 +369,13 @@ export function getVoicePrefs() {
     const raw = st.getItem(VOICE_PREFS_KEY);
     if (raw) {
       const p = JSON.parse(raw);
+      const validGemini = GEMINI_MALE_VOICES.some((v) => v.id === p.geminiVoice);
       return {
         autoSpeak: typeof p.autoSpeak === "boolean" ? p.autoSpeak : defaults.autoSpeak,
         proactiveVoice: Boolean(p.proactiveVoice),
         wakeModeEnabled: Boolean(p.wakeModeEnabled),
+        ttsEngine: p.ttsEngine === "browser" ? "browser" : "gemini",
+        geminiVoice: validGemini ? p.geminiVoice : "Puck",
         voiceName: typeof p.voiceName === "string" ? p.voiceName : "",
         voiceStyle: VOICE_STYLES[p.voiceStyle] ? p.voiceStyle : "ceria",
         rate: Number.isFinite(p.rate) ? Math.min(1.25, Math.max(0.8, p.rate)) : 1.0,
@@ -387,6 +399,8 @@ export function getVoicePrefs() {
 export function saveVoicePrefs(patch) {
   const next = { ...getVoicePrefs(), ...patch };
   if (!VOICE_STYLES[next.voiceStyle]) next.voiceStyle = "ceria";
+  if (!GEMINI_MALE_VOICES.some((v) => v.id === next.geminiVoice)) next.geminiVoice = "Puck";
+  next.ttsEngine = next.ttsEngine === "browser" ? "browser" : "gemini";
   next.rate = Math.min(1.25, Math.max(0.8, Number(next.rate) || 1.0));
   getStorage()?.setItem(VOICE_PREFS_KEY, JSON.stringify(next));
   return next;
@@ -528,7 +542,10 @@ export function cleanMathTextForSpeech(raw) {
     .replace(/\\implies|⇒/g, " maka ")
     .replace(/=/g, " sama dengan ")
     .replace(/\+/g, " tambah ")
-    .replace(/([a-zA-Z0-9)])\s*[−-]\s*([a-zA-Z0-9(])/g, "$1 dikurangi $2")
+    // Hanya ubah tanda minus menjadi "dikurangi" untuk konteks matematika (BUKAN kata ulang seperti "sama-sama" / "pelan-pelan")
+    .replace(/([a-zA-Z0-9)])\s*−\s*([a-zA-Z0-9(])/g, "$1 dikurangi $2")
+    .replace(/(\d|\))\s*-\s*(\d|\()/g, "$1 dikurangi $2")
+    .replace(/(\b[a-zA-Z]{1,2}\b|\d)\s+-\s+(\b[a-zA-Z]{1,2}\b|\d|\()/g, "$1 dikurangi $2")
     .replace(/\\begin\{[pb]?matrix\}|\\end\{[pb]?matrix\}/g, " matriks ")
     .replace(/\\\\/g, ", ")
     .replace(/&/g, " ")
@@ -602,6 +619,8 @@ export function createMaxiVoiceSession({
   SpeechRecognitionCtor = null,
   RecognitionCtor = null,
   UtteranceCtor = null,
+  fetchImpl = null,
+  AudioCtor = null,
 } = {}) {
   const synth = synthOpt || speechSynthesisObj || (typeof window !== "undefined" ? window.speechSynthesis : null);
   const SRCtor =
@@ -610,10 +629,15 @@ export function createMaxiVoiceSession({
     (typeof window !== "undefined" ? window.SpeechRecognition || window.webkitSpeechRecognition : null);
   const UtterCtor =
     UtteranceCtor || (typeof SpeechSynthesisUtterance !== "undefined" ? SpeechSynthesisUtterance : null);
+  const fetchFn = fetchImpl || (typeof window !== "undefined" && typeof window.fetch === "function" ? window.fetch.bind(window) : null);
+  const AudioClass = AudioCtor || (typeof window !== "undefined" && typeof window.Audio === "function" ? window.Audio : null);
 
   let state = MAXI_STATES.IDLE;
   let speechSeq = 0;
   let pendingEndCb = null;
+  let activeAudio = null;
+  let activeAudioUrl = null;
+  let activeTtsAbort = null;
   let lastSpokenClean = "";
   let lastSpokenEndedAt = 0;
 
@@ -668,10 +692,32 @@ export function createMaxiVoiceSession({
     }
   }
 
+  function cleanupAudio() {
+    if (activeTtsAbort) {
+      try { activeTtsAbort.abort(); } catch {}
+      activeTtsAbort = null;
+    }
+    if (activeAudio) {
+      try {
+        activeAudio.onplay = null;
+        activeAudio.onended = null;
+        activeAudio.onerror = null;
+        activeAudio.pause();
+        activeAudio.src = "";
+      } catch {}
+      activeAudio = null;
+    }
+    if (activeAudioUrl) {
+      try { URL.revokeObjectURL(activeAudioUrl); } catch {}
+      activeAudioUrl = null;
+    }
+  }
+
   function stopSpeech() {
     speechSeq++;
     const cb = pendingEndCb;
     pendingEndCb = null;
+    cleanupAudio();
     try {
       synth?.cancel?.();
     } catch {}
@@ -698,12 +744,16 @@ export function createMaxiVoiceSession({
   }
 
   function speak(text, { onStart, onEnd } = {}) {
-    if (!synth || !UtterCtor) {
+    const spoken = cleanMathTextForSpeech(text);
+    if (!spoken) {
       onEnd?.();
       return false;
     }
-    const spoken = cleanMathTextForSpeech(text);
-    if (!spoken) {
+
+    const prefs = getVoicePrefs();
+    const canUseGemini = prefs.ttsEngine === "gemini" && Boolean(fetchFn && AudioClass);
+    const canUseBrowser = Boolean(synth && UtterCtor);
+    if (!canUseGemini && !canUseBrowser) {
       onEnd?.();
       return false;
     }
@@ -714,17 +764,11 @@ export function createMaxiVoiceSession({
 
     const seq = ++speechSeq;
     lastSpokenClean = spoken;
-    const chunks = splitIntoSpeechChunks(spoken);
-    const prefs = getVoicePrefs();
-    const style = VOICE_STYLES[prefs.voiceStyle] || VOICE_STYLES.ceria;
-    const voice = pickBestIndonesianVoice();
-
-    let idx = 0;
-    let started = false;
     pendingEndCb = onEnd || null;
 
     const finish = () => {
       if (seq !== speechSeq) return;
+      cleanupAudio();
       const cb = pendingEndCb;
       pendingEndCb = null;
       lastSpokenEndedAt = Date.now();
@@ -733,43 +777,114 @@ export function createMaxiVoiceSession({
       scheduleWakeResume(1200);
     };
 
-    const speakNext = () => {
+    const speakWithBrowserSynth = () => {
       if (seq !== speechSeq) return;
-      if (idx >= chunks.length) {
+      if (!canUseBrowser) {
         finish();
         return;
       }
-      const utter = new UtterCtor(chunks[idx]);
-      utter.lang = "id-ID";
-      utter.pitch = style.pitch;
-      utter.rate = Math.min(1.3, Math.max(0.75, prefs.rate * style.rateMultiplier));
-      if (voice) utter.voice = voice;
+      const chunks = splitIntoSpeechChunks(spoken);
+      const style = VOICE_STYLES[prefs.voiceStyle] || VOICE_STYLES.ceria;
+      const voice = pickBestIndonesianVoice();
+      let idx = 0;
+      let started = false;
 
-      utter.onstart = () => {
+      const speakNext = () => {
         if (seq !== speechSeq) return;
-        if (!started) {
-          started = true;
-          setState(MAXI_STATES.SPEAKING);
-          onStart?.();
+        if (idx >= chunks.length) {
+          finish();
+          return;
+        }
+        const utter = new UtterCtor(chunks[idx]);
+        utter.lang = "id-ID";
+        utter.pitch = style.pitch;
+        utter.rate = Math.min(1.3, Math.max(0.75, prefs.rate * style.rateMultiplier));
+        if (voice) utter.voice = voice;
+
+        utter.onstart = () => {
+          if (seq !== speechSeq) return;
+          if (!started) {
+            started = true;
+            setState(MAXI_STATES.SPEAKING);
+            onStart?.();
+          }
+        };
+        utter.onend = () => {
+          if (seq !== speechSeq) return;
+          idx++;
+          speakNext();
+        };
+        utter.onerror = () => {
+          finish();
+        };
+
+        try {
+          synth.speak(utter);
+        } catch {
+          finish();
         }
       };
-      utter.onend = () => {
-        if (seq !== speechSeq) return;
-        idx++;
-        speakNext();
-      };
-      utter.onerror = () => {
-        finish();
-      };
 
-      try {
-        synth.speak(utter);
-      } catch {
-        finish();
-      }
+      speakNext();
     };
 
-    speakNext();
+    if (canUseGemini) {
+      const controller = typeof AbortController === "function" ? new AbortController() : null;
+      activeTtsAbort = controller;
+      setState(MAXI_STATES.SPEAKING);
+
+      fetchFn("/api/tts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          text: spoken.slice(0, 1400),
+          voice: prefs.geminiVoice || "Puck",
+          style: prefs.voiceStyle || "ceria",
+        }),
+        signal: controller?.signal,
+      })
+        .then((res) => {
+          if (!res.ok) throw new Error(`TTS HTTP ${res.status}`);
+          return res.blob();
+        })
+        .then((blob) => {
+          if (seq !== speechSeq) return;
+          const url = URL.createObjectURL(blob);
+          activeAudioUrl = url;
+          const audio = new AudioClass(url);
+          audio.playbackRate = Math.min(1.25, Math.max(0.8, prefs.rate || 1.0));
+          activeAudio = audio;
+
+          audio.onplay = () => {
+            if (seq !== speechSeq) return;
+            setState(MAXI_STATES.SPEAKING);
+            onStart?.();
+          };
+          audio.onended = () => finish();
+          audio.onerror = () => {
+            cleanupAudio();
+            speakWithBrowserSynth();
+          };
+
+          const playPromise = audio.play();
+          if (playPromise && typeof playPromise.catch === "function") {
+            playPromise.catch(() => {
+              if (seq !== speechSeq) return;
+              cleanupAudio();
+              speakWithBrowserSynth();
+            });
+          }
+        })
+        .catch(() => {
+          if (seq !== speechSeq) return;
+          cleanupAudio();
+          speakWithBrowserSynth();
+        });
+
+      return true;
+    }
+
+    speakWithBrowserSynth();
     return true;
   }
 
@@ -979,7 +1094,7 @@ export function speakRobotText(text, callbacks = {}) {
 
 export function testMaxiVoice(callbacks = {}) {
   return maxiVoice.speak(
-    "Hai! Ini contoh suara Maxi. Yuk belajar matriks bareng supaya makin paham!",
+    "Sama-sama! Ini contoh suara cowok Maxi dari Gemini. Yuk belajar matriks pelan-pelan bareng aku!",
     callbacks
   );
 }

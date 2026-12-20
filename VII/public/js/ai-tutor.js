@@ -10,6 +10,7 @@ import { ICONS } from "./icons.js";
 import {
   MAXI_STATES,
   VOICE_STYLES,
+  GEMINI_MALE_VOICES,
   maxiVoice,
   getMaxiSvg,
   getVoicePrefs,
@@ -177,10 +178,10 @@ export function renderAiTutorPage(container, progress = null) {
     </div>
 
     <details class="voice-settings-panel" id="tutor-voice-settings">
-      <summary>Pengaturan Suara Maxi <span class="badge" id="tutor-voice-summary-badge">${VOICE_STYLES[prefs.voiceStyle]?.label || "Ceria"} · ${prefs.rate.toFixed(2)}×</span></summary>
+      <summary>Pengaturan Suara Maxi <span class="badge" id="tutor-voice-summary-badge">${prefs.ttsEngine === "gemini" ? `Gemini · ${prefs.geminiVoice}` : "Browser"} · ${VOICE_STYLES[prefs.voiceStyle]?.label || "Ceria"}</span></summary>
       <div class="voice-settings-body">
         <div class="voice-setting-row">
-          <label for="tutor-voice-select">Pilihan Suara Perangkat (Bahasa Indonesia)</label>
+          <label for="tutor-voice-select">Pilihan Suara Maxi (Gemini Cowok / Browser)</label>
           <select id="tutor-voice-select" class="dim-select"></select>
           <small id="tutor-voice-note" style="color:var(--text-secondary);"></small>
         </div>
@@ -315,27 +316,46 @@ export function renderAiTutorPage(container, progress = null) {
     const quality = getVoiceQualityInfo();
     voiceSelect.innerHTML = "";
 
+    const geminiGroup = document.createElement("optgroup");
+    geminiGroup.label = "Model Suara Gemini (Cowok Natural)";
+    GEMINI_MALE_VOICES.forEach((gv) => {
+      const opt = document.createElement("option");
+      opt.value = `gemini:${gv.id}`;
+      opt.textContent = gv.label;
+      if (prefs.ttsEngine === "gemini" && prefs.geminiVoice === gv.id) opt.selected = true;
+      geminiGroup.appendChild(opt);
+    });
+    voiceSelect.appendChild(geminiGroup);
+
+    const browserGroup = document.createElement("optgroup");
+    browserGroup.label = "Fallback Suara Perangkat (Offline)";
     const autoOpt = document.createElement("option");
-    autoOpt.value = "";
+    autoOpt.value = "browser:";
     autoOpt.textContent = quality.chosenName
-      ? `Otomatis (${quality.chosenName})`
-      : "Otomatis (Default Browser)";
-    voiceSelect.appendChild(autoOpt);
+      ? `Browser Otomatis (${quality.chosenName})`
+      : "Browser Default";
+    if (prefs.ttsEngine === "browser" && !prefs.voiceName) autoOpt.selected = true;
+    browserGroup.appendChild(autoOpt);
 
     idVoices.forEach((v) => {
       const opt = document.createElement("option");
-      opt.value = v.name;
+      opt.value = `browser:${v.name}`;
       opt.textContent = `${v.name} (${v.lang})`;
-      if (prefs.voiceName === v.name) opt.selected = true;
-      voiceSelect.appendChild(opt);
+      if (prefs.ttsEngine === "browser" && prefs.voiceName === v.name) opt.selected = true;
+      browserGroup.appendChild(opt);
     });
+    voiceSelect.appendChild(browserGroup);
 
-    voiceNote.textContent = quality.note;
+    voiceNote.textContent =
+      prefs.ttsEngine === "gemini"
+        ? `Menggunakan model Gemini TTS suara cowok (${prefs.geminiVoice}). Otomatis fallback ke suara browser jika offline.`
+        : quality.note;
   }
 
   function updateSummaryBadge() {
     prefs = getVoicePrefs();
-    summaryBadge.textContent = `${VOICE_STYLES[prefs.voiceStyle]?.label || "Ceria"} · ${prefs.rate.toFixed(2)}×`;
+    const engineLabel = prefs.ttsEngine === "gemini" ? `Gemini · ${prefs.geminiVoice}` : "Browser";
+    summaryBadge.textContent = `${engineLabel} · ${VOICE_STYLES[prefs.voiceStyle]?.label || "Ceria"}`;
   }
 
   populateVoiceList();
@@ -512,8 +532,17 @@ export function renderAiTutorPage(container, progress = null) {
   settingsStopBtn.addEventListener("click", () => maxiVoice.stopSpeech());
 
   voiceSelect.addEventListener("change", () => {
-    saveVoicePrefs({ voiceName: voiceSelect.value });
-    voiceNote.textContent = getVoiceQualityInfo().note;
+    const val = voiceSelect.value || "";
+    if (val.startsWith("gemini:")) {
+      const gVoice = val.slice("gemini:".length) || "Puck";
+      saveVoicePrefs({ ttsEngine: "gemini", geminiVoice: gVoice });
+      voiceNote.textContent = `Menggunakan model Gemini TTS suara cowok (${gVoice}). Otomatis fallback ke suara browser jika offline.`;
+    } else {
+      const bName = val.startsWith("browser:") ? val.slice("browser:".length) : val;
+      saveVoicePrefs({ ttsEngine: "browser", voiceName: bName });
+      voiceNote.textContent = getVoiceQualityInfo().note;
+    }
+    updateSummaryBadge();
   });
 
   styleSelect.addEventListener("change", () => {
