@@ -87,10 +87,10 @@ const CONTEXT_CHUNKS = [
 
 export function getRelevantLearningContext(message = "", moduleId = "") {
   const modNum = Number(moduleId);
-  if (Number.isInteger(modNum) && modNum >= 1 && modNum <= 6) {
-    const exact = CONTEXT_CHUNKS.find((c) => c.moduleId === modNum);
-    if (exact) return `[${exact.title}]\n${exact.content}`;
-  }
+  const activeChunk =
+    Number.isInteger(modNum) && modNum >= 1 && modNum <= 6
+      ? CONTEXT_CHUNKS.find((c) => c.moduleId === modNum) || null
+      : null;
 
   const lower = String(message).toLowerCase();
   const scored = CONTEXT_CHUNKS.map((chunk) => {
@@ -100,6 +100,13 @@ export function getRelevantLearningContext(message = "", moduleId = "") {
     }
     return { chunk, score };
   }).sort((a, b) => b.score - a.score);
+
+  if (activeChunk) {
+    // Sertakan modul aktif + maksimal 1 modul terkait jika siswa menanyakan konsep lintas modul (mis. Sarrus saat di Invers)
+    const crossMatch = scored.find((s) => s.chunk.moduleId !== activeChunk.moduleId && s.score >= 2);
+    const picked = crossMatch ? [activeChunk, crossMatch.chunk] : [activeChunk];
+    return picked.map((c) => `[${c.title}]\n${c.content}`).join("\n\n");
+  }
 
   const top = scored.filter((s) => s.score > 0).slice(0, 2);
   const selected = top.length ? top.map((s) => s.chunk) : [CONTEXT_CHUNKS[0], CONTEXT_CHUNKS[3]];

@@ -27,8 +27,18 @@ const TTS_STYLE_PROMPTS = {
   santai: "casual, friendly, snappy young Indonesian male friend chatting naturally",
 };
 
+let cachedGeminiChatClient = null;
+let cachedGeminiChatKey = "";
 let cachedGeminiTtsClient = null;
 let cachedGeminiTtsKey = "";
+
+function getGeminiChatClient(apiKey) {
+  if (!cachedGeminiChatClient || cachedGeminiChatKey !== apiKey) {
+    cachedGeminiChatClient = new GoogleGenAI({ apiKey });
+    cachedGeminiChatKey = apiKey;
+  }
+  return cachedGeminiChatClient;
+}
 
 function getGeminiTtsClient(apiKey) {
   if (!cachedGeminiTtsClient || cachedGeminiTtsKey !== apiKey) {
@@ -39,6 +49,17 @@ function getGeminiTtsClient(apiKey) {
     cachedGeminiTtsKey = apiKey;
   }
   return cachedGeminiTtsClient;
+}
+
+function getFastThinkingConfig(modelName = "") {
+  const m = String(modelName).toLowerCase();
+  if (/3\.[156]-flash-lite|3\.6-flash/.test(m)) {
+    return { thinkingLevel: "minimal" };
+  }
+  if (/gemini-(?:2\.5|3|4)/.test(m)) {
+    return { thinkingLevel: "low" };
+  }
+  return undefined;
 }
 
 export const VALID_MODES = new Set([
@@ -94,9 +115,9 @@ AKURASI MATEMATIKA & KONTEKS:
 RUTE WEBSITE (untuk [NAV:#/rute|Label Singkat] bila relevan):
 #/beranda, #/petunjuk, #/tujuan, #/materi/1 (Konsep Dasar), #/materi/2 (Identitas & Jenis), #/materi/3 (Penjumlahan & Pengurangan), #/materi/4 (Perkalian), #/materi/5 (Determinan), #/materi/6 (Invers), #/matrix-lab, #/flashcard, #/kuis, #/evaluasi, #/progres.`;
 
-// Rate limiter sederhana in-memory per IP: maks 25 permintaan per 10 menit
+// Rate limiter sederhana in-memory per IP: maks 45 permintaan chat per 10 menit (nyaman untuk obrolan suara aktif)
 const RATE_WINDOW_MS = 10 * 60 * 1000;
-const RATE_MAX = 25;
+const RATE_MAX = 45;
 const rateBucket = new Map();
 
 function checkRateLimit(ip) {
@@ -182,6 +203,12 @@ function sanitizeHistory(rawHistory) {
 
 export function createAiTutorHandler() {
   return async function aiTutorHandler(req, res) {
+    let headersSent = false;
+    let clientAborted = false;
+    req.on?.("close", () => {
+      clientAborted = true;
+    });
+
     try {
       const status = getAiTutorConfigStatus();
       if (!status.configured) {
@@ -199,6 +226,7 @@ export function createAiTutorHandler() {
       const moduleId = req.body?.moduleId ? String(req.body.moduleId).trim() : "";
       const rawMode = typeof req.body?.mode === "string" ? req.body.mode.trim().toLowerCase() : "tanya";
       const mode = VALID_MODES.has(rawMode) ? rawMode : "tanya";
+      const wantStream = req.body?.stream === true;
       const history = sanitizeHistory(req.body?.history);
       const screenContext =
         typeof req.body?.screenContext === "string"
@@ -234,20 +262,99 @@ export function createAiTutorHandler() {
 
       const userPrompt = `KONTEKS MATERI:\n${context}\n${learningBlock}${screenBlock}${historyBlock}\nPESAN SISWA SAAT INI:\n${message}`;
 
+      if (wantStream && status.provider === "gemini") {
+        const ai = getGeminiChatClient(process.env.GEMINI_API_KEY.trim());
+        const thinkingConfig = getFastThinkingConfig(status.model);
+        const makeGenConfig = (withThinking) => ({
+          systemInstruction: systemWithMode,
+          ...(withThinking && thinkingConfig ? { thinkingConfig } : {}),
+        });
+
+        let responseStream;
+        try {
+          responseStream = await withTimeout(
+            ai.models.generateContentStream({
+              model: status.model,
+              contents: userPrompt,
+              config: makeGenConfig(true),
+            }),
+            AI_REQUEST_TIMEOUT_MS
+          );
+        } catch (firstErr) {
+          if (thinkingConfig && firstErr?.status === 400) {
+            responseStream = await withTimeout(
+              ai.models.generateContentStream({
+                model: status.model,
+                contents: userPrompt,
+                config: makeGenConfig(false),
+              }),
+              AI_REQUEST_TIMEOUT_MS
+            );
+          } else {
+            throw firstErr;
+          }
+        }
+
+        res.status(200);
+        res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
+        res.setHeader("Cache-Control", "no-store");
+        res.setHeader("X-Accel-Buffering", "no");
+        res.flushHeaders?.();
+        headersSent = true;
+
+        let fullAnswer = "";
+        for await (const chunk of responseStream) {
+          if (clientAborted) break;
+          const delta = chunk?.text || "";
+          if (delta) {
+            fullAnswer += delta;
+            res.write(`${JSON.stringify({ type: "delta", text: delta })}\n`);
+          }
+        }
+
+        if (!clientAborted) {
+          if (!fullAnswer.trim()) {
+            fullAnswer = "Maaf, aku belum berhasil menyusun jawaban. Coba tanyakan sekali lagi ya.";
+            res.write(`${JSON.stringify({ type: "delta", text: fullAnswer })}\n`);
+          }
+          res.write(`${JSON.stringify({ type: "done", answer: fullAnswer, mode })}\n`);
+        }
+        if (!res.writableEnded) res.end();
+        return;
+      }
+
       let answer = "";
 
       if (status.provider === "gemini") {
-        const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY.trim() });
-        const response = await withTimeout(
-          ai.models.generateContent({
-            model: status.model,
-            contents: userPrompt,
-            config: {
-              systemInstruction: systemWithMode,
-            },
-          }),
-          AI_REQUEST_TIMEOUT_MS
-        );
+        const ai = getGeminiChatClient(process.env.GEMINI_API_KEY.trim());
+        const thinkingConfig = getFastThinkingConfig(status.model);
+        let response;
+        try {
+          response = await withTimeout(
+            ai.models.generateContent({
+              model: status.model,
+              contents: userPrompt,
+              config: {
+                systemInstruction: systemWithMode,
+                ...(thinkingConfig ? { thinkingConfig } : {}),
+              },
+            }),
+            AI_REQUEST_TIMEOUT_MS
+          );
+        } catch (firstErr) {
+          if (thinkingConfig && firstErr?.status === 400) {
+            response = await withTimeout(
+              ai.models.generateContent({
+                model: status.model,
+                contents: userPrompt,
+                config: { systemInstruction: systemWithMode },
+              }),
+              AI_REQUEST_TIMEOUT_MS
+            );
+          } else {
+            throw firstErr;
+          }
+        }
         answer = response.text || "";
       } else {
         const client = new OpenAI({
@@ -286,14 +393,22 @@ export function createAiTutorHandler() {
         safeMsg = "Batas kuota (rate limit) API sedang tercapai. Tunggu sebentar lalu coba lagi.";
         httpCode = 429;
       }
+
+      if (headersSent || res.headersSent) {
+        if (!res.writableEnded) {
+          res.write(`${JSON.stringify({ type: "error", error: safeMsg })}\n`);
+          res.end();
+        }
+        return;
+      }
       return res.status(httpCode).json({ error: safeMsg });
     }
   };
 }
 
-// Rate limiter terpisah untuk TTS agar tidak bentrok dengan kuota chat
+// Rate limiter terpisah untuk TTS (mendukung pipelining per kalimat tanpa memblokir percakapan normal)
 const ttsRateBucket = new Map();
-const TTS_RATE_MAX = 40;
+const TTS_RATE_MAX = 120;
 
 function checkTtsRateLimit(ip) {
   const now = Date.now();

@@ -647,6 +647,7 @@ export function createMaxiVoiceSession({
   let activeAudioUrl = null;
   let activeTtsAbort = null;
   let activePcmSources = [];
+  let pcmWatchdogTimer = null;
   let lastSpokenClean = "";
   let lastSpokenEndedAt = 0;
   let lastTtsDebugStatus = { mode: "idle", detail: "" };
@@ -669,6 +670,15 @@ export function createMaxiVoiceSession({
         cb(state, detail);
       } catch {}
     });
+    // Pastikan mic obrolan/wake SELALU pulih jika sempat mati saat THINKING/SPEAKING/ERROR
+    if (
+      (next === MAXI_STATES.IDLE || next === MAXI_STATES.ERROR) &&
+      !activeRec &&
+      wakeCallback &&
+      (wakeDesired || getVoicePrefs().wakeModeEnabled)
+    ) {
+      scheduleWakeResume(350);
+    }
   }
 
   function getState() {
@@ -722,6 +732,8 @@ export function createMaxiVoiceSession({
   }
 
   function cleanupAudio() {
+    clearTimeout(pcmWatchdogTimer);
+    pcmWatchdogTimer = null;
     if (activeTtsAbort) {
       try { activeTtsAbort.abort(); } catch {}
       activeTtsAbort = null;
@@ -794,62 +806,69 @@ export function createMaxiVoiceSession({
     } catch {}
   }
 
-  function speak(text, { onStart, onEnd } = {}) {
-    const spoken = cleanMathTextForSpeech(text);
-    if (!spoken) {
-      onEnd?.();
-      return false;
-    }
-
+  /**
+   * Membuat pipeline pembacaan suara per kalimat secara real-time saat teks jawaban masih di-stream dari AI.
+   * Kalimat ke-1 langsung dimintakan audio TTS tanpa menunggu kalimat ke-2/3 selesai ditulis AI,
+   * sedangkan kalimat berikutnya di-prefetch paralel dan dijadwalkan rapat pada satu timeline Web Audio.
+   */
+  function createSpeechPipeline({ onStart, onEnd } = {}) {
     const prefs = getVoicePrefs();
     const canUseGemini = prefs.ttsEngine === "gemini" && Boolean(fetchFn && (AudioClass || getAudioCtx()));
     const canUseBrowser = Boolean(synth && UtterCtor);
-    if (!canUseGemini && !canUseBrowser) {
-      onEnd?.();
-      return false;
-    }
 
-    // Hentikan mic manual jika sedang aktif; untuk wake mode biarkan tetap menyimak tanpa abort/restart agar tidak bunyi notif mic
     stopManualRecognition();
     stopSpeech();
 
     const seq = ++speechSeq;
-    lastSpokenClean = spoken;
+    lastSpokenClean = "";
     pendingEndCb = onEnd || null;
 
+    let finished = false;
+    let startedOnce = false;
+    let inputClosed = false;
+
     const finish = () => {
-      if (seq !== speechSeq) return;
+      if (finished || seq !== speechSeq) return;
+      finished = true;
       cleanupAudio();
       const cb = pendingEndCb;
       pendingEndCb = null;
       lastSpokenEndedAt = Date.now();
       setState(MAXI_STATES.IDLE);
       cb?.();
-      // Pulihkan wake/conversation mode hanya jika browser sempat menutup recognizer saat audio diputar
       if (!activeRec && wakeCallback && (wakeDesired || getVoicePrefs().wakeModeEnabled)) {
-        scheduleWakeResume(800);
+        scheduleWakeResume(450);
       }
     };
 
-    const speakWithBrowserSynth = () => {
-      if (seq !== speechSeq) return;
-      if (!canUseBrowser) {
-        finish();
-        return;
-      }
-      const chunks = splitIntoSpeechChunks(spoken);
+    if (!canUseGemini && !canUseBrowser) {
+      return {
+        pushText() {},
+        finishInput() {
+          finish();
+        },
+        cancel() {
+          stopSpeech();
+        },
+      };
+    }
+
+    // Mode Browser SpeechSynthesis (sinkron, juga dipakai di unit test Node)
+    if (!canUseGemini) {
       const style = VOICE_STYLES[prefs.voiceStyle] || VOICE_STYLES.ceria;
       const voice = pickBestIndonesianVoice();
-      let idx = 0;
-      let started = false;
+      const browserQueue = [];
+      let speakingBrowser = false;
 
-      const speakNext = () => {
-        if (seq !== speechSeq) return;
-        if (idx >= chunks.length) {
-          finish();
+      const pumpBrowser = () => {
+        if (seq !== speechSeq || speakingBrowser) return;
+        if (browserQueue.length === 0) {
+          if (inputClosed) finish();
           return;
         }
-        const utter = new UtterCtor(chunks[idx]);
+        speakingBrowser = true;
+        const nextText = browserQueue.shift();
+        const utter = new UtterCtor(nextText);
         utter.lang = "id-ID";
         utter.pitch = style.pitch;
         utter.rate = Math.min(1.3, Math.max(0.75, prefs.rate * style.rateMultiplier));
@@ -857,71 +876,233 @@ export function createMaxiVoiceSession({
 
         utter.onstart = () => {
           if (seq !== speechSeq) return;
-          if (!started) {
-            started = true;
+          if (!startedOnce) {
+            startedOnce = true;
             setState(MAXI_STATES.SPEAKING);
             onStart?.();
           }
         };
         utter.onend = () => {
           if (seq !== speechSeq) return;
-          idx++;
-          speakNext();
+          speakingBrowser = false;
+          pumpBrowser();
         };
         utter.onerror = () => {
-          finish();
+          speakingBrowser = false;
+          pumpBrowser();
         };
 
+        try {
+          synth.speak(utter);
+        } catch {
+          speakingBrowser = false;
+          finish();
+        }
+      };
+
+      return {
+        pushText(rawSegment) {
+          if (seq !== speechSeq || inputClosed) return;
+          const cleaned = cleanMathTextForSpeech(rawSegment);
+          if (!cleaned) return;
+          lastSpokenClean = (lastSpokenClean ? `${lastSpokenClean} ${cleaned}` : cleaned).slice(-1600);
+          const subChunks = splitIntoSpeechChunks(cleaned, 165);
+          browserQueue.push(...subChunks);
+          pumpBrowser();
+        },
+        finishInput() {
+          if (seq !== speechSeq) return;
+          inputClosed = true;
+          if (!speakingBrowser && browserQueue.length === 0) finish();
+        },
+        cancel() {
+          stopSpeech();
+        },
+      };
+    }
+
+    // Mode Gemini TTS Streaming + Parallel Sentence Prefetch
+    const styleObj = VOICE_STYLES[prefs.voiceStyle] || VOICE_STYLES.ceria;
+    const playbackRate = Math.min(1.4, Math.max(0.85, (prefs.rate || 1.12) * styleObj.rateMultiplier));
+    const controller = typeof AbortController === "function" ? new AbortController() : null;
+    activeTtsAbort = controller;
+
+    const ctx = getAudioCtx();
+    if (ctx && ctx.state === "suspended") {
+      ctx.resume().catch(() => {});
+    }
+
+    const items = [];
+    let playIdx = 0;
+    let pumping = false;
+    let nextStartTime = 0;
+
+    const fetchTtsResponse = async (chunkText, attempt = 1) => {
+      const res = await fetchFn("/api/tts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          text: chunkText.slice(0, 700),
+          voice: prefs.geminiVoice || "Puck",
+          style: prefs.voiceStyle || "ceria",
+          stream: true,
+        }),
+        signal: controller?.signal,
+      });
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}));
+        if ((res.status === 429 || res.status >= 500) && attempt < 2 && seq === speechSeq) {
+          await new Promise((r) => setTimeout(r, 400));
+          if (seq === speechSeq) return fetchTtsResponse(chunkText, attempt + 1);
+        }
+        throw new Error(errJson.error || `TTS HTTP ${res.status}`);
+      }
+      return res;
+    };
+
+    const schedulePcmBytes = (bytes, leftoverHolder) => {
+      if (!ctx || !bytes || !bytes.byteLength) return;
+      let buf = bytes;
+      if (leftoverHolder.byte !== null) {
+        const merged = new Uint8Array(1 + bytes.byteLength);
+        merged[0] = leftoverHolder.byte;
+        merged.set(bytes, 1);
+        buf = merged;
+        leftoverHolder.byte = null;
+      }
+      if (buf.byteLength % 2 === 1) {
+        leftoverHolder.byte = buf[buf.byteLength - 1];
+        buf = buf.subarray(0, buf.byteLength - 1);
+      }
+      const sampleCount = buf.byteLength >> 1;
+      if (sampleCount === 0) return;
+
+      const floatData = new Float32Array(sampleCount);
+      const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+      for (let i = 0; i < sampleCount; i++) {
+        floatData[i] = view.getInt16(i * 2, true) / 32768;
+      }
+
+      const audioBuffer = ctx.createBuffer(1, sampleCount, 24000);
+      audioBuffer.getChannelData(0).set(floatData);
+
+      const src = ctx.createBufferSource();
+      src.buffer = audioBuffer;
+      src.playbackRate.value = playbackRate;
+      src.connect(ctx.destination);
+
+      const now = ctx.currentTime;
+      if (nextStartTime < now + 0.015) {
+        nextStartTime = now + 0.015;
+      }
+      src.start(nextStartTime);
+      nextStartTime += audioBuffer.duration / playbackRate;
+      activePcmSources.push(src);
+
+      if (!startedOnce) {
+        startedOnce = true;
+        setState(MAXI_STATES.SPEAKING);
+        onStart?.();
+      }
+
+      src.onended = () => {
+        const pos = activePcmSources.indexOf(src);
+        if (pos !== -1) activePcmSources.splice(pos, 1);
+        checkAllAudioFinished();
+      };
+    };
+
+    const checkAllAudioFinished = () => {
+      if (seq !== speechSeq || finished) return;
+      if (inputClosed && playIdx >= items.length && !pumping) {
+        if (activePcmSources.length === 0 && !activeAudio) {
+          finish();
+        } else if (ctx) {
+          // Watchdog anti-macet: pastikan SPEAKING selalu kembali ke IDLE walau browser melewatkan onended
+          clearTimeout(pcmWatchdogTimer);
+          const remainMs = Math.max(120, Math.ceil((nextStartTime - ctx.currentTime) * 1000) + 320);
+          pcmWatchdogTimer = setTimeout(() => {
+            if (seq === speechSeq) finish();
+          }, remainMs);
+        }
+      }
+    };
+
+    const kickPrefetch = () => {
+      // Prefetch hingga 2 kalimat ke depan secara paralel
+      const maxIdx = Math.min(items.length - 1, playIdx + 2);
+      for (let i = playIdx; i <= maxIdx; i++) {
+        if (!items[i].resPromise) {
+          items[i].resPromise = fetchTtsResponse(items[i].text);
+          // Tangkap unhandled rejection bila kalimat masih menunggu giliran
+          items[i].resPromise.catch(() => {});
+        }
+      }
+    };
+
+    const fallbackRemainingToBrowser = (fromIndex) => {
+      if (!canUseBrowser || seq !== speechSeq) {
+        finish();
+        return;
+      }
+      const restText = items
+        .slice(fromIndex)
+        .map((it) => it.text)
+        .join(" ");
+      if (!restText) {
+        finish();
+        return;
+      }
+      const chunks = splitIntoSpeechChunks(restText, 165);
+      const style = VOICE_STYLES[prefs.voiceStyle] || VOICE_STYLES.ceria;
+      const voice = pickBestIndonesianVoice();
+      let bIdx = 0;
+      const nextUtter = () => {
+        if (seq !== speechSeq) return;
+        if (bIdx >= chunks.length) {
+          finish();
+          return;
+        }
+        const utter = new UtterCtor(chunks[bIdx]);
+        utter.lang = "id-ID";
+        utter.pitch = style.pitch;
+        utter.rate = Math.min(1.3, Math.max(0.75, prefs.rate * style.rateMultiplier));
+        if (voice) utter.voice = voice;
+        utter.onstart = () => {
+          if (seq !== speechSeq) return;
+          if (!startedOnce) {
+            startedOnce = true;
+            setState(MAXI_STATES.SPEAKING);
+            onStart?.();
+          }
+        };
+        utter.onend = () => {
+          bIdx++;
+          nextUtter();
+        };
+        utter.onerror = () => finish();
         try {
           synth.speak(utter);
         } catch {
           finish();
         }
       };
-
-      speakNext();
+      nextUtter();
     };
 
-    if (canUseGemini) {
-      const styleObj = VOICE_STYLES[prefs.voiceStyle] || VOICE_STYLES.ceria;
-      const playbackRate = Math.min(1.4, Math.max(0.85, (prefs.rate || 1.12) * styleObj.rateMultiplier));
-      const controller = typeof AbortController === "function" ? new AbortController() : null;
-      activeTtsAbort = controller;
-      setState(MAXI_STATES.SPEAKING);
+    const pump = async () => {
+      if (pumping || seq !== speechSeq) return;
+      pumping = true;
+      try {
+        while (playIdx < items.length && seq === speechSeq) {
+          kickPrefetch();
+          const currentIndex = playIdx;
+          const item = items[currentIndex];
+          setState(MAXI_STATES.SPEAKING);
 
-      const ctx = getAudioCtx();
-      if (ctx && ctx.state === "suspended") {
-        ctx.resume().catch(() => {});
-      }
-
-      let startedOnce = false;
-
-      const runGeminiTts = async (attempt = 1) => {
-        const res = await fetchFn("/api/tts", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            text: spoken.slice(0, 1400),
-            voice: prefs.geminiVoice || "Puck",
-            style: prefs.voiceStyle || "ceria",
-            stream: true,
-          }),
-          signal: controller?.signal,
-        });
-        if (!res.ok) {
-          const errJson = await res.json().catch(() => ({}));
-          if ((res.status === 429 || res.status >= 500) && attempt < 2 && seq === speechSeq) {
-            await new Promise((r) => setTimeout(r, 500));
-            if (seq === speechSeq) return runGeminiTts(attempt + 1);
-          }
-          throw new Error(errJson.error || `TTS HTTP ${res.status}`);
-        }
-        return res;
-      };
-
-      runGeminiTts(1)
-        .then(async (res) => {
+          const res = await item.resPromise;
           if (seq !== speechSeq) return;
+
           lastTtsDebugStatus = {
             mode: "gemini",
             detail: res.headers?.get?.("x-maxi-tts-model") || "gemini-3.8-flash-lite-tts",
@@ -933,134 +1114,129 @@ export function createMaxiVoiceSession({
               try { await ctx.resume(); } catch {}
             }
             const reader = res.body.getReader();
-            let leftover = null;
-            let streamDone = false;
-            let nextStartTime = 0;
-
+            const leftoverHolder = { byte: null };
             while (true) {
               const { done, value } = await reader.read();
               if (seq !== speechSeq) {
                 try { reader.cancel(); } catch {}
                 return;
               }
-              if (done) {
-                streamDone = true;
-                if (activePcmSources.length === 0) finish();
-                return;
+              if (done) break;
+              if (value && value.byteLength) {
+                schedulePcmBytes(value, leftoverHolder);
               }
-              if (!value || !value.byteLength) continue;
-
-              let bytes = value;
-              if (leftover !== null) {
-                const merged = new Uint8Array(1 + value.byteLength);
-                merged[0] = leftover;
-                merged.set(value, 1);
-                bytes = merged;
-                leftover = null;
-              }
-              if (bytes.byteLength % 2 === 1) {
-                leftover = bytes[bytes.byteLength - 1];
-                bytes = bytes.subarray(0, bytes.byteLength - 1);
-              }
-              const sampleCount = bytes.byteLength >> 1;
-              if (sampleCount === 0) continue;
-
-              const floatData = new Float32Array(sampleCount);
-              const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-              for (let i = 0; i < sampleCount; i++) {
-                floatData[i] = view.getInt16(i * 2, true) / 32768;
-              }
-
-              const audioBuffer = ctx.createBuffer(1, sampleCount, 24000);
-              audioBuffer.getChannelData(0).set(floatData);
-
-              const src = ctx.createBufferSource();
-              src.buffer = audioBuffer;
-              src.playbackRate.value = playbackRate;
-              src.connect(ctx.destination);
-
-              const now = ctx.currentTime;
-              if (nextStartTime < now + 0.02) {
-                nextStartTime = now + 0.02;
-              }
-              src.start(nextStartTime);
-              nextStartTime += audioBuffer.duration / playbackRate;
-              activePcmSources.push(src);
-
-              if (!startedOnce) {
-                startedOnce = true;
-                setState(MAXI_STATES.SPEAKING);
-                onStart?.();
-              }
-
-              src.onended = () => {
-                const pos = activePcmSources.indexOf(src);
-                if (pos !== -1) activePcmSources.splice(pos, 1);
-                if (seq === speechSeq && streamDone && activePcmSources.length === 0) {
-                  finish();
-                }
-              };
             }
+            playIdx++;
+            continue;
           }
 
-          // Fallback bila respons berupa WAV
+          // Fallback apabila respons berupa WAV tunggal
           const blob = await res.blob();
           if (seq !== speechSeq) return;
-          if (!AudioClass) {
-            speakWithBrowserSynth();
-            return;
-          }
-          const url = URL.createObjectURL(blob);
-          activeAudioUrl = url;
-          const audio = new AudioClass(url);
-          audio.playbackRate = playbackRate;
-          activeAudio = audio;
-
-          audio.onplay = () => {
-            if (seq !== speechSeq) return;
-            if (!startedOnce) {
-              startedOnce = true;
-              setState(MAXI_STATES.SPEAKING);
-              onStart?.();
-            }
-          };
-          audio.onended = () => finish();
-          audio.onerror = () => {
-            cleanupAudio();
-            if (!startedOnce && getVoicePrefs().allowBrowserFallback) speakWithBrowserSynth();
-            else finish();
-          };
-
-          const playPromise = audio.play();
-          if (playPromise && typeof playPromise.catch === "function") {
-            playPromise.catch(() => {
-              if (seq !== speechSeq) return;
-              cleanupAudio();
-              if (!startedOnce && getVoicePrefs().allowBrowserFallback) speakWithBrowserSynth();
-              else finish();
+          if (AudioClass) {
+            await new Promise((resolve, reject) => {
+              const url = URL.createObjectURL(blob);
+              activeAudioUrl = url;
+              const audio = new AudioClass(url);
+              audio.playbackRate = playbackRate;
+              activeAudio = audio;
+              audio.onplay = () => {
+                if (seq !== speechSeq) return;
+                if (!startedOnce) {
+                  startedOnce = true;
+                  setState(MAXI_STATES.SPEAKING);
+                  onStart?.();
+                }
+              };
+              audio.onended = () => {
+                if (activeAudioUrl) {
+                  try { URL.revokeObjectURL(activeAudioUrl); } catch {}
+                  activeAudioUrl = null;
+                }
+                activeAudio = null;
+                resolve();
+              };
+              audio.onerror = () => reject(new Error("Gagal memutar WAV"));
+              const p = audio.play();
+              if (p && typeof p.catch === "function") p.catch(reject);
             });
-          }
-        })
-        .catch((err) => {
-          if (seq !== speechSeq) return;
-          const msg = err?.message || "Endpoint /api/tts gagal dihubungi";
-          if (getVoicePrefs().allowBrowserFallback) {
-            lastTtsDebugStatus = { mode: "browser-fallback", detail: msg };
-            console.warn("[Maxi TTS] Fallback ke suara browser:", msg);
-            cleanupAudio();
-            if (!startedOnce) speakWithBrowserSynth();
-            else finish();
+            playIdx++;
           } else {
-            lastTtsDebugStatus = { mode: "gemini-error", detail: msg };
-            console.warn("[Maxi TTS] Suara Gemini belum berhasil:", msg);
-            finish();
+            throw new Error("Audio player tidak tersedia");
           }
-        });
+        }
+      } catch (err) {
+        if (seq !== speechSeq) return;
+        const msg = err?.message || "Endpoint /api/tts gagal dihubungi";
+        pumping = false;
+        if (getVoicePrefs().allowBrowserFallback && !startedOnce) {
+          lastTtsDebugStatus = { mode: "browser-fallback", detail: msg };
+          console.warn("[Maxi TTS] Fallback ke suara browser:", msg);
+          cleanupAudio();
+          fallbackRemainingToBrowser(playIdx);
+          return;
+        }
+        lastTtsDebugStatus = { mode: "gemini-error", detail: msg };
+        console.warn("[Maxi TTS] Suara Gemini belum berhasil:", msg);
+        if (!startedOnce || activePcmSources.length === 0) {
+          finish();
+        } else {
+          inputClosed = true;
+          playIdx = items.length;
+          checkAllAudioFinished();
+        }
+        return;
+      }
+      pumping = false;
+      checkAllAudioFinished();
+    };
 
-      return true;
+    return {
+      pushText(rawSegment) {
+        if (seq !== speechSeq || inputClosed) return;
+        const cleaned = cleanMathTextForSpeech(rawSegment);
+        if (!cleaned) return;
+        lastSpokenClean = (lastSpokenClean ? `${lastSpokenClean} ${cleaned}` : cleaned).slice(-1600);
+        // Kalimat pertama dibuat lebih ringkas (<= 100 karakter) agar audio pertama keluar secepat mungkin
+        const maxLen = items.length === 0 ? 100 : 185;
+        const subChunks = splitIntoSpeechChunks(cleaned, maxLen);
+        for (const ch of subChunks) {
+          items.push({ text: ch, resPromise: null });
+        }
+        kickPrefetch();
+        pump();
+      },
+      finishInput() {
+        if (seq !== speechSeq) return;
+        inputClosed = true;
+        if (items.length === 0) {
+          finish();
+          return;
+        }
+        checkAllAudioFinished();
+      },
+      cancel() {
+        stopSpeech();
+      },
+    };
+  }
+
+  function speak(text, { onStart, onEnd } = {}) {
+    const spoken = cleanMathTextForSpeech(text);
+    if (!spoken) {
+      onEnd?.();
+      return false;
     }
-
-    speakWithBrowserSynth();
+    const prefs = getVoicePrefs();
+    const canUseGemini = prefs.ttsEngine === "gemini" && Boolean(fetchFn && (AudioClass || getAudioCtx()));
+    const canUseBrowser = Boolean(synth && UtterCtor);
+    if (!canUseGemini && !canUseBrowser) {
+      onEnd?.();
+      return false;
+    }
+    const pipeline = createSpeechPipeline({ onStart, onEnd });
+    pipeline.pushText(text);
+    pipeline.finishInput();
     return true;
   }
 
@@ -1199,14 +1375,15 @@ export function createMaxiVoiceSession({
         if (activeRec !== rec || state === MAXI_STATES.SPEAKING || state === MAXI_STATES.THINKING) {
           return;
         }
-        // Cooldown singkat setelah Maxi selesai bicara agar sisa gema speaker tidak memicu mic
-        if (Date.now() - lastSpokenEndedAt < 1400) return;
+        // Cooldown singkat 750ms setelah Maxi selesai bicara agar gema speaker diabaikan tanpa memotong balasan cepat pengguna
+        if (Date.now() - lastSpokenEndedAt < 750) return;
 
         for (let i = event.resultIndex; i < event.results.length; i++) {
           const res = event.results[i];
           const transcript = (res[0]?.transcript || "").trim();
           if (!transcript) continue;
           if (isLikelySelfEcho(transcript, lastSpokenClean, Date.now() - lastSpokenEndedAt)) continue;
+          wakeRetryCount = 0;
 
           if (!res.isFinal) {
             callbacks.onInterim?.(transcript);
@@ -1237,11 +1414,18 @@ export function createMaxiVoiceSession({
           (wakeDesired || getVoicePrefs().wakeModeEnabled) &&
           activeRecKind !== "manual" &&
           state !== MAXI_STATES.SPEAKING &&
-          state !== MAXI_STATES.THINKING &&
-          wakeRetryCount < 8
+          state !== MAXI_STATES.THINKING
         ) {
-          wakeRetryCount++;
-          scheduleWakeResume(650);
+          if (wakeRetryCount < 6) {
+            const backoffMs = Math.min(2000, 450 + wakeRetryCount * 350);
+            wakeRetryCount++;
+            scheduleWakeResume(backoffMs);
+          } else {
+            const cb = wakeCallback;
+            saveVoicePrefs({ wakeModeEnabled: false });
+            stopActiveRecognition({ keepWakeDesired: false });
+            cb?.onFatalError?.("Sesi mikrofon terputus otomatis oleh browser. Klik tombol Mic atau Panggil untuk menyambung lagi.");
+          }
         } else if (state === MAXI_STATES.IDLE) {
           setState(MAXI_STATES.IDLE);
         }
@@ -1252,6 +1436,10 @@ export function createMaxiVoiceSession({
     } catch {
       activeRec = null;
       activeRecKind = null;
+      if (wakeCallback && (wakeDesired || getVoicePrefs().wakeModeEnabled) && wakeRetryCount < 6) {
+        wakeRetryCount++;
+        scheduleWakeResume(500);
+      }
       return false;
     }
   }
@@ -1267,11 +1455,13 @@ export function createMaxiVoiceSession({
     setState,
     subscribe,
     speak,
+    createSpeechPipeline,
     stopSpeech,
     startManualListening,
     startWake,
     unlockAudio,
     isWakeListening: () => Boolean(activeRec && activeRecKind === "wake"),
+    isConversationDesired: () => Boolean(wakeDesired || getVoicePrefs().wakeModeEnabled),
     stopManualRecognition,
     stopActiveRecognition,
     stopAll,

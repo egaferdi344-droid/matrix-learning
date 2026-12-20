@@ -22,6 +22,8 @@ import {
   parseImportedProgress,
 } from "../public/js/learning-engine.js";
 
+import { getRelevantLearningContext } from "../data/ai-context.js";
+
 /* ==========================================================================
    Mock Web Speech API untuk pengujian sistem suara & mikrofon Maxi
    ========================================================================== */
@@ -221,6 +223,75 @@ describe("Sistem Suara & State Machine Maxi", () => {
     assert.equal(session.getState(), MAXI_STATES.IDLE);
     assert.equal(session.isWakeListening(), true);
     saveVoicePrefs({ wakeModeEnabled: false });
+  });
+
+  it("mendukung createSpeechPipeline per kalimat secara berurutan dan pulih ke IDLE", () => {
+    const env = createMockSpeechEnv();
+    saveVoicePrefs({ ttsEngine: "browser" });
+    const session = createMaxiVoiceSession({
+      synth: env.synth,
+      UtteranceCtor: env.MockUtterance,
+      RecognitionCtor: env.MockRecognition,
+    });
+
+    let started = 0;
+    let ended = 0;
+    const pipeline = session.createSpeechPipeline({
+      onStart: () => { started++; },
+      onEnd: () => { ended++; },
+    });
+
+    pipeline.pushText("Baris arahnya mendatar.");
+    assert.equal(session.getState(), MAXI_STATES.SPEAKING);
+    assert.equal(started, 1);
+
+    pipeline.pushText("Sedangkan kolom arahnya tegak.");
+    pipeline.finishInput();
+
+    // Selesaikan kedua utterance mock
+    env.spokenUtterances[0].onend?.();
+    assert.equal(env.spokenUtterances.length, 2);
+    env.spokenUtterances[1].onend?.();
+
+    assert.equal(ended, 1);
+    assert.equal(session.getState(), MAXI_STATES.IDLE);
+  });
+
+  it("memulihkan wake mic otomatis ketika recognizer tertutup saat THINKING lalu kembali ke IDLE/ERROR", async () => {
+    const env = createMockSpeechEnv();
+    saveVoicePrefs({ wakeModeEnabled: true, ttsEngine: "browser" });
+    const session = createMaxiVoiceSession({
+      synth: env.synth,
+      UtteranceCtor: env.MockUtterance,
+      RecognitionCtor: env.MockRecognition,
+    });
+
+    session.startWake({ onFinal() {} });
+    const firstWake = env.createdRecognizers[0];
+    assert.equal(session.isWakeListening(), true);
+
+    // Simulasikan Maxi masuk state THINKING lalu browser menutup recognizer karena timeout
+    session.setState(MAXI_STATES.THINKING);
+    firstWake.stop();
+    assert.equal(session.isWakeListening(), false);
+
+    // Saat turn selesai ke IDLE (atau ERROR), setState wajib menjadwalkan pemulihan wake mic
+    session.setState(MAXI_STATES.IDLE);
+    await new Promise((r) => setTimeout(r, 420));
+    assert.equal(session.isWakeListening(), true);
+    assert.ok(env.createdRecognizers.length >= 2);
+
+    session.stopAll();
+    saveVoicePrefs({ wakeModeEnabled: false });
+  });
+});
+
+describe("Konteks Materi Lintas Modul AI Tutor", () => {
+  it("menyertakan konteks modul terkait bila siswa bertanya lintas modul (mis. Sarrus saat di Modul 6 Invers)", () => {
+    const ctx = getRelevantLearningContext("Bagaimana cara hitung determinan Sarrus 3x3?", "6");
+    assert.ok(ctx.includes("Modul 6"));
+    assert.ok(ctx.includes("Modul 5"));
+    assert.ok(ctx.includes("Sarrus"));
   });
 });
 
