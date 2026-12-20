@@ -38,14 +38,22 @@ export function renderMath(element) {
   }
 }
 
+function appendTextWithLineBreaks(parent, raw) {
+  const lines = String(raw || "").split("\n");
+  lines.forEach((line, idx) => {
+    if (idx > 0) parent.appendChild(document.createElement("br"));
+    if (line) parent.appendChild(document.createTextNode(line));
+  });
+}
+
 function appendInlineFormatted(parent, text) {
-  // Pisahkan **bold** dan `code` tanpa menyentuh HTML mentah (100% aman dari XSS)
+  // Pisahkan **bold**, `code`, dan baris baru tanpa menyentuh HTML mentah (100% aman dari XSS)
   const tokenRegex = /(\*\*[^*\n]+\*\*|`[^`\n]+`)/g;
   let lastIdx = 0;
   let match;
   while ((match = tokenRegex.exec(text)) !== null) {
     if (match.index > lastIdx) {
-      parent.appendChild(document.createTextNode(text.slice(lastIdx, match.index)));
+      appendTextWithLineBreaks(parent, text.slice(lastIdx, match.index));
     }
     const token = match[0];
     if (token.startsWith("**") && token.endsWith("**")) {
@@ -60,7 +68,7 @@ function appendInlineFormatted(parent, text) {
     lastIdx = tokenRegex.lastIndex;
   }
   if (lastIdx < text.length) {
-    parent.appendChild(document.createTextNode(text.slice(lastIdx)));
+    appendTextWithLineBreaks(parent, text.slice(lastIdx));
   }
 }
 

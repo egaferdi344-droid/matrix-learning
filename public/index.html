@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="id" data-theme="light">
+<html lang="id" data-theme="paper">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -157,10 +157,30 @@
             <svg class="icon-vol-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
             <svg class="icon-vol-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
           </button>
-          <button type="button" class="icon-btn" id="theme-toggle-btn" aria-label="Ubah tema gelap atau terang" title="Ubah tema">
-            <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
-            <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
-          </button>
+          <div class="theme-picker-wrap" id="theme-picker-wrap">
+            <button type="button" class="icon-btn theme-trigger-btn" id="theme-toggle-btn" aria-label="Pilih tema warna" aria-expanded="false" aria-controls="theme-menu" title="Pilih tema warna">
+              <span class="theme-swatch-dot" id="theme-active-dot" aria-hidden="true"></span>
+            </button>
+            <div class="theme-menu" id="theme-menu" role="menu" hidden>
+              <div class="theme-menu-title">Pilih Suasana Belajar</div>
+              <button type="button" class="theme-option" data-set-theme="paper" role="menuitem">
+                <span class="swatch-pair"><i style="background:#FAF8F3"></i><i style="background:#2563EB"></i></span>
+                <span><strong>Kertas Hangat</strong><small>Bersih &amp; ramah mata</small></span>
+              </button>
+              <button type="button" class="theme-option" data-set-theme="sage" role="menuitem">
+                <span class="swatch-pair"><i style="background:#F1F8F4"></i><i style="background:#0F766E"></i></span>
+                <span><strong>Hutan Teduh</strong><small>Segar &amp; fokus</small></span>
+              </button>
+              <button type="button" class="theme-option" data-set-theme="sunset" role="menuitem">
+                <span class="swatch-pair"><i style="background:#FFF7F0"></i><i style="background:#EA580C"></i></span>
+                <span><strong>Senja Ceria</strong><small>Hangat &amp; kreatif</small></span>
+              </button>
+              <button type="button" class="theme-option" data-set-theme="dusk" role="menuitem">
+                <span class="swatch-pair"><i style="background:#242B3D"></i><i style="background:#60A5FA"></i></span>
+                <span><strong>Malam Teduh</strong><small>Lembut, tidak gelap pekat</small></span>
+              </button>
+            </div>
+          </div>
           <a href="#/progres" class="topbar-xp-pill" id="topbar-xp-pill" aria-label="Level dan XP kamu">
             <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
             <span id="topbar-xp-text">Lv.1 · 0 XP</span>
@@ -170,6 +190,7 @@
             <span id="topbar-progress-text">0% Selesai</span>
           </a>
         </div>
+        <div class="reading-progress-track" aria-hidden="true"><div class="reading-progress-bar" id="reading-progress-bar"></div></div>
       </header>
 
       <main class="main-content" id="main-content" tabindex="-1">
@@ -228,10 +249,34 @@
     </div>
   </div>
 
+  <!-- Mobile Bottom Navigation (shows cleanly on <= 768px) -->
+  <nav class="mobile-bottom-nav" id="mobile-bottom-nav" aria-label="Navigasi cepat mobile">
+    <a href="#/beranda" class="mbn-item" data-mbn="beranda">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+      <span>Beranda</span>
+    </a>
+    <a href="#/materi/1" class="mbn-item" data-mbn="materi">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+      <span>Materi</span>
+    </a>
+    <a href="#/matrix-lab" class="mbn-item" data-mbn="matrix-lab">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
+      <span>Lab</span>
+    </a>
+    <a href="#/kuis" class="mbn-item" data-mbn="kuis">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+      <span>Kuis</span>
+    </a>
+    <a href="#/progres" class="mbn-item" data-mbn="progres">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+      <span>Progres</span>
+    </a>
+  </nav>
+
   <!-- Toast Notification Container -->
   <div class="toast-container" id="toast-container" aria-live="polite" aria-atomic="true"></div>
 
   <!-- Main Vanilla JS Entry (ES Module) -->
-  <script type="module" src="/js/app.js"></script>
+  <script type="module" src="/js/app.js?v=20261220b"></script>
 </body>
 </html>

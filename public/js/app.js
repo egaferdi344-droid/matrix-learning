@@ -65,6 +65,16 @@ function route() {
     const mod = MODULES.find((m) => m.id === id);
     if (mod) {
       progress.lastOpenedModule = mod.id;
+      if (!Array.isArray(progress.visitedModules)) progress.visitedModules = [];
+      if (!progress.visitedModules.includes(mod.id)) {
+        progress.visitedModules.push(mod.id);
+        progress.visitedModules.sort((a, b) => a - b);
+      }
+      progress.lastActivity = {
+        route: `#/materi/${mod.id}`,
+        label: `Modul ${mod.code}: ${mod.shortTitle}`,
+        at: new Date().toISOString(),
+      };
       saveProgress(progress);
       setHeader(`Modul ${mod.code} dari 06`, mod.title);
     } else {
@@ -202,6 +212,19 @@ function route() {
   } else if (path === "progres") {
     setHeader("Dashboard", "Progres Belajar");
     renderProgressPage(container, progress, {
+      onExportDone() {
+        showToast("Cadangan progres (JSON) berhasil diunduh.", "success");
+      },
+      onImportProgress(result) {
+        if (!result?.ok) {
+          showToast(result?.error || "Gagal mengimpor file progres.", "error");
+          return;
+        }
+        progress = result.progress;
+        saveProgress(progress);
+        showToast("Progres belajar berhasil dipulihkan!", "success");
+        route();
+      },
       async onRequestReset() {
         const confirmed = await showConfirm(
           "Reset Semua Progres?",
@@ -216,7 +239,7 @@ function route() {
     });
   } else if (path === "ai-tutor") {
     setHeader("Asisten Belajar", "AI Tutor");
-    renderAiTutorPage(container);
+    renderAiTutorPage(container, progress);
   } else {
     window.location.hash = "#/beranda";
     return;
@@ -232,7 +255,7 @@ document.addEventListener("DOMContentLoaded", () => {
   initSoundToggle();
   initSidebar();
   initSearchModal();
-  floatingTutor = initFloatingTutor();
+  floatingTutor = initFloatingTutor(() => progress);
   window.addEventListener("hashchange", route);
   if (!window.location.hash) {
     window.location.hash = "#/beranda";

@@ -7,19 +7,66 @@ import { getCompletionPercent, getLevelInfo } from "./progress.js";
 import { isSoundEnabled, toggleSound } from "./fun.js";
 
 const THEME_KEY = "matrix_learning_theme";
+const VALID_THEMES = ["paper", "sage", "sunset", "dusk"];
 
 export function initTheme() {
-  const saved = window.localStorage.getItem(THEME_KEY);
-  const prefersDark = window.matchMedia?.("(prefers-color-scheme: dark)").matches;
-  const theme = saved === "dark" || saved === "light" ? saved : prefersDark ? "dark" : "light";
-  document.documentElement.setAttribute("data-theme", theme);
+  let saved = window.localStorage.getItem(THEME_KEY);
+  if (saved === "dark") saved = "dusk";
+  if (saved === "light") saved = "paper";
+  const theme = VALID_THEMES.includes(saved) ? saved : "paper";
 
-  document.getElementById("theme-toggle-btn")?.addEventListener("click", () => {
-    const current = document.documentElement.getAttribute("data-theme");
-    const next = current === "dark" ? "light" : "dark";
+  const trigger = document.getElementById("theme-toggle-btn");
+  const menu = document.getElementById("theme-menu");
+
+  const applyTheme = (name) => {
+    const next = VALID_THEMES.includes(name) ? name : "paper";
     document.documentElement.setAttribute("data-theme", next);
     window.localStorage.setItem(THEME_KEY, next);
+    menu?.querySelectorAll(".theme-option").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.setTheme === next);
+    });
+  };
+
+  applyTheme(theme);
+
+  const closeMenu = () => {
+    if (!menu) return;
+    menu.hidden = true;
+    trigger?.setAttribute("aria-expanded", "false");
+  };
+
+  trigger?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (!menu) return;
+    const willOpen = menu.hidden;
+    menu.hidden = !willOpen;
+    trigger.setAttribute("aria-expanded", String(willOpen));
   });
+
+  menu?.addEventListener("click", (e) => {
+    const opt = e.target.closest(".theme-option");
+    if (!opt) return;
+    applyTheme(opt.dataset.setTheme);
+    closeMenu();
+  });
+
+  document.addEventListener("click", (e) => {
+    if (menu && !menu.hidden && !e.target.closest("#theme-picker-wrap")) {
+      closeMenu();
+    }
+  });
+
+  // Reading progress bar on scroll
+  const progressBar = document.getElementById("reading-progress-bar");
+  const updateScrollBar = () => {
+    if (!progressBar) return;
+    const doc = document.documentElement;
+    const maxScroll = doc.scrollHeight - doc.clientHeight;
+    const pct = maxScroll > 40 ? Math.min(100, Math.round((window.scrollY / maxScroll) * 100)) : 0;
+    progressBar.style.width = `${pct}%`;
+  };
+  window.addEventListener("scroll", updateScrollBar, { passive: true });
+  window.addEventListener("hashchange", () => setTimeout(updateScrollBar, 60));
 }
 
 export function initSoundToggle() {
@@ -93,12 +140,17 @@ export function updateSidebarProgressAndModules(progress, activeHash) {
     }).join("");
   }
 
-  // Update generic nav links
+  // Update generic nav links & mobile bottom nav
+  const baseHash = activeHash.split("?")[0];
   document.querySelectorAll(".sidebar-nav a.nav-link[data-route]").forEach((a) => {
     const route = a.dataset.route;
     if (route.startsWith("materi-")) return;
-    const baseHash = activeHash.split("?")[0];
     a.classList.toggle("active", baseHash === `#/${route}`);
+  });
+
+  const activeSection = baseHash.replace(/^#\//, "").split("/")[0] || "beranda";
+  document.querySelectorAll("#mobile-bottom-nav .mbn-item").forEach((item) => {
+    item.classList.toggle("active", item.dataset.mbn === activeSection);
   });
 
   const pct = getCompletionPercent(progress);

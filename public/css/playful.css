@@ -1365,3 +1365,573 @@ body.maxi-pointing {
   border-color: var(--success-border);
   color: var(--success);
 }
+
+/* ==========================================================================
+   4 Curated Human-Friendly Themes (Warm Paper, Sage, Sunset, Soft Dusk)
+   ========================================================================== */
+
+/* 1. Kertas Hangat (Paper - Default) */
+[data-theme="paper"],
+[data-theme="light"] {
+  --bg: #FAF8F3;
+  --surface: #FFFFFF;
+  --surface-alt: #F3EFE6;
+  --text: #1F2937;
+  --text-secondary: #5B6475;
+  --text-muted: #8C95A6;
+  --border: #E7E1D6;
+  --border-strong: #D6CEBF;
+  --blue: #2563EB;
+  --blue-hover: #1D4ED8;
+  --blue-soft: #EEF4FF;
+  --blue-soft-border: #C7DCFF;
+}
+
+[data-theme="paper"] body,
+[data-theme="light"] body {
+  background-color: #FAF8F3;
+  background-image:
+    radial-gradient(circle at 12% 14%, rgba(251, 191, 36, 0.12), transparent 36%),
+    radial-gradient(circle at 86% 18%, rgba(37, 99, 235, 0.08), transparent 34%),
+    radial-gradient(circle at 75% 84%, rgba(224, 122, 95, 0.10), transparent 34%);
+}
+
+[data-theme="paper"] .topbar,
+[data-theme="light"] .topbar {
+  background: rgba(250, 248, 243, 0.90);
+}
+
+[data-theme="paper"] .hero,
+[data-theme="light"] .hero {
+  background: linear-gradient(135deg, #1E3A5F 0%, #2563EB 52%, #E07A5F 100%);
+  box-shadow: 0 18px 40px rgba(30, 58, 95, 0.22);
+}
+
+/* 2. Hutan Teduh (Sage) */
+[data-theme="sage"] {
+  --bg: #F2F7F4;
+  --surface: #FFFFFF;
+  --surface-alt: #E6F0EA;
+  --text: #182924;
+  --text-secondary: #4B665D;
+  --text-muted: #7C968D;
+  --border: #D5E4DC;
+  --border-strong: #B8D1C4;
+  --blue: #0F766E;
+  --blue-hover: #115E59;
+  --blue-soft: #E6F7F4;
+  --blue-soft-border: #99E0D4;
+}
+
+[data-theme="sage"] body {
+  background-color: #F2F7F4;
+  background-image:
+    radial-gradient(circle at 15% 15%, rgba(16, 185, 129, 0.11), transparent 36%),
+    radial-gradient(circle at 85% 22%, rgba(245, 158, 11, 0.09), transparent 34%);
+}
+
+[data-theme="sage"] .topbar {
+  background: rgba(242, 247, 244, 0.90);
+}
+
+[data-theme="sage"] .hero {
+  background: linear-gradient(135deg, #134E4A 0%, #0F766E 52%, #059669 100%);
+  box-shadow: 0 18px 40px rgba(15, 118, 110, 0.22);
+}
+
+/* 3. Senja Ceria (Sunset) */
+[data-theme="sunset"] {
+  --bg: #FFF8F2;
+  --surface: #FFFFFF;
+  --surface-alt: #FBECE0;
+  --text: #2B1E1A;
+  --text-secondary: #6E554C;
+  --text-muted: #9F857B;
+  --border: #F2DFD0;
+  --border-strong: #E4C5AE;
+  --blue: #EA580C;
+  --blue-hover: #C2410C;
+  --blue-soft: #FFF1E6;
+  --blue-soft-border: #FDBA8C;
+}
+
+[data-theme="sunset"] body {
+  background-color: #FFF8F2;
+  background-image:
+    radial-gradient(circle at 14% 16%, rgba(251, 146, 60, 0.14), transparent 38%),
+    radial-gradient(circle at 85% 20%, rgba(236, 72, 153, 0.09), transparent 34%);
+}
+
+[data-theme="sunset"] .topbar {
+  background: rgba(255, 248, 242, 0.90);
+}
+
+[data-theme="sunset"] .hero {
+  background: linear-gradient(135deg, #9A3412 0%, #EA580C 50%, #DB2777 100%);
+  box-shadow: 0 18px 40px rgba(234, 88, 12, 0.22);
+}
+
+/* 4. Malam Teduh (Soft Dusk - NOT harsh pitch-black!) */
+[data-theme="dusk"],
+[data-theme="dark"] {
+  --navy: #1B2232;
+  --navy-light: #252E42;
+  --bg: #1E2433;
+  --surface: #272F42;
+  --surface-alt: #303950;
+  --text: #EEF2F7;
+  --text-secondary: #B4C0D3;
+  --text-muted: #8492AA;
+  --border: #3A455E;
+  --border-strong: #4A5878;
+  --blue: #60A5FA;
+  --blue-hover: #93C5FD;
+  --blue-soft: rgba(96, 165, 250, 0.16);
+  --blue-soft-border: rgba(96, 165, 250, 0.36);
+
+  --tint-1: rgba(96, 165, 250, 0.13);
+  --tint-2: rgba(45, 212, 191, 0.13);
+  --tint-3: rgba(129, 140, 248, 0.13);
+  --tint-4: rgba(251, 191, 36, 0.13);
+  --tint-5: rgba(56, 189, 248, 0.13);
+  --tint-6: rgba(167, 139, 250, 0.13);
+}
+
+[data-theme="dusk"] body,
+[data-theme="dark"] body {
+  background-color: #1E2433;
+  background-image:
+    radial-gradient(circle at 14% 12%, rgba(96, 165, 250, 0.14), transparent 38%),
+    radial-gradient(circle at 86% 22%, rgba(244, 114, 182, 0.10), transparent 36%),
+    radial-gradient(circle at 70% 85%, rgba(251, 191, 36, 0.08), transparent 34%);
+}
+
+[data-theme="dusk"] .topbar,
+[data-theme="dark"] .topbar {
+  background: rgba(30, 36, 51, 0.88);
+}
+
+[data-theme="dusk"] .sidebar,
+[data-theme="dark"] .sidebar {
+  background: rgba(35, 42, 59, 0.96);
+}
+
+[data-theme="dusk"] .hero,
+[data-theme="dark"] .hero {
+  background: linear-gradient(135deg, #283552 0%, #374B78 52%, #5A4B81 100%);
+  border-color: rgba(255, 255, 255, 0.16);
+}
+
+/* Theme Picker Menu */
+.theme-picker-wrap {
+  position: relative;
+}
+
+.theme-swatch-dot {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--bg) 45%, var(--blue) 45%);
+  border: 2px solid var(--border-strong);
+  display: block;
+}
+
+.theme-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  width: 235px;
+  padding: 8px;
+  border-radius: 18px;
+  background: var(--surface);
+  border: 1.5px solid var(--border-strong);
+  box-shadow: var(--shadow-lg);
+  z-index: 90;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  animation: pageFadeIn 160ms ease-out;
+}
+
+.theme-menu[hidden] {
+  display: none;
+}
+
+.theme-menu-title {
+  font-family: var(--font-display);
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  padding: 4px 8px 6px;
+}
+
+.theme-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 1.5px solid transparent;
+  background: transparent;
+  text-align: left;
+  transition: background-color var(--transition), border-color var(--transition);
+}
+
+.theme-option:hover {
+  background: var(--surface-alt);
+}
+
+.theme-option.active {
+  background: var(--blue-soft);
+  border-color: var(--blue-soft-border);
+}
+
+.theme-option strong {
+  display: block;
+  font-size: 0.82rem;
+  line-height: 1.2;
+}
+
+.theme-option small {
+  display: block;
+  font-size: 0.7rem;
+  color: var(--text-secondary);
+}
+
+.swatch-pair {
+  display: inline-flex;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  overflow: hidden;
+  border: 2px solid var(--border-strong);
+  flex-shrink: 0;
+}
+
+.swatch-pair i {
+  flex: 1;
+  display: block;
+}
+
+/* Reading Progress Bar under Topbar */
+.reading-progress-track {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: transparent;
+  overflow: hidden;
+}
+
+.reading-progress-bar {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, var(--blue), #F59E0B);
+  transition: width 100ms linear;
+}
+
+/* Module Quick-Jump TOC Strip */
+.module-toc {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 6px 2px 10px;
+  margin-bottom: 16px;
+}
+
+.toc-chip {
+  flex-shrink: 0;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-decoration: none !important;
+  transition: all var(--transition);
+}
+
+.toc-chip:hover {
+  border-color: var(--blue);
+  color: var(--blue);
+  background: var(--blue-soft);
+}
+
+/* Interactive Quick Challenge Card (Beranda) */
+.challenge-card {
+  border-radius: 24px;
+  background: var(--surface);
+  border: 1.5px solid var(--border-strong);
+  padding: 22px 24px;
+  margin-bottom: 30px;
+  box-shadow: var(--shadow-sm);
+}
+
+.challenge-grid {
+  display: grid;
+  grid-template-columns: 1.15fr 0.85fr;
+  gap: 20px;
+  align-items: center;
+}
+
+.challenge-options {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+
+/* Mobile Bottom Navigation Bar */
+.mobile-bottom-nav {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  .mobile-bottom-nav {
+    position: fixed;
+    left: 10px;
+    right: 10px;
+    bottom: 10px;
+    z-index: 65;
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 2px;
+    padding: 6px 6px;
+    border-radius: 20px;
+    background: var(--surface);
+    border: 1.5px solid var(--border-strong);
+    box-shadow: 0 10px 28px rgba(15, 23, 42, 0.16);
+  }
+
+  .mbn-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    padding: 6px 2px;
+    border-radius: 13px;
+    color: var(--text-secondary);
+    font-size: 0.68rem;
+    font-weight: 700;
+    text-decoration: none !important;
+    transition: background-color var(--transition), color var(--transition);
+  }
+
+  .mbn-item svg {
+    width: 19px;
+    height: 19px;
+  }
+
+  .mbn-item.active {
+    background: var(--blue-soft);
+    color: var(--blue);
+  }
+
+  .main-content {
+    padding-bottom: 84px;
+  }
+
+  .robot-companion-dock {
+    bottom: 84px;
+    right: 12px;
+  }
+
+  .floating-ai-panel {
+    margin-bottom: 76px;
+  }
+
+  .challenge-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .topbar-eyebrow {
+    display: none;
+  }
+
+  .topbar-title {
+    font-size: 0.95rem;
+  }
+}
+
+/* ==========================================================================
+   Maxi 6-Mode Chips, Voice Settings Panel, Safe Nav Buttons & Adaptive Card
+   ========================================================================== */
+
+.mode-chip-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 10px 14px;
+  background: var(--surface-alt);
+  border-bottom: 1px solid var(--border);
+}
+
+.mode-chip-bar.compact {
+  padding: 7px 10px;
+  gap: 5px;
+}
+
+.mode-chip {
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all var(--transition);
+}
+
+.mode-chip-bar.compact .mode-chip {
+  padding: 3px 9px;
+  font-size: 0.7rem;
+}
+
+.mode-chip:hover {
+  border-color: var(--blue);
+  color: var(--blue);
+  background: var(--blue-soft);
+}
+
+.mode-chip.active {
+  background: var(--blue);
+  border-color: var(--blue);
+  color: #FFFFFF;
+}
+
+.voice-settings-panel {
+  margin-bottom: 14px;
+  border: 1.5px solid var(--border-strong);
+  border-radius: 14px;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.voice-settings-panel > summary {
+  cursor: pointer;
+  padding: 10px 14px;
+  font-weight: 700;
+  font-size: 0.86rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: var(--surface-alt);
+  list-style: none;
+}
+
+.voice-settings-panel > summary::-webkit-details-marker {
+  display: none;
+}
+
+.voice-settings-body {
+  padding: 12px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.voice-setting-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.voice-setting-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 0.82rem;
+}
+
+.voice-setting-row label {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.voice-setting-checks {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.voice-check-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.ai-nav-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.ai-nav-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--blue-soft-border);
+  background: var(--blue-soft);
+  color: var(--blue);
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all var(--transition);
+}
+
+.ai-nav-btn:hover {
+  background: var(--blue);
+  color: #FFFFFF;
+}
+
+.adaptive-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 16px 18px;
+  margin-bottom: 18px;
+  border-radius: 18px;
+  background: linear-gradient(135deg, var(--surface) 0%, var(--blue-soft) 100%);
+  border: 1.5px solid var(--blue-soft-border);
+}
+
+.adaptive-card-body {
+  flex: 1;
+  min-width: 220px;
+}
+
+.adaptive-card-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.badge-soft {
+  background: var(--surface-alt);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-strong);
+}
+
+.mastery-badge {
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  .voice-setting-grid {
+    grid-template-columns: 1fr;
+  }
+}
