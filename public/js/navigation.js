@@ -1,0 +1,226 @@
+/**
+ * MATRIX LEARNING — Navigasi, Sidebar, Tema, Mode Fokus, Pencarian & Modal
+ */
+
+import { MODULES, SEARCH_INDEX } from "/data/learning-content.js";
+import { getCompletionPercent, getLevelInfo } from "./progress.js";
+import { isSoundEnabled, toggleSound } from "./fun.js";
+
+const THEME_KEY = "matrix_learning_theme";
+
+export function initTheme() {
+  const saved = window.localStorage.getItem(THEME_KEY);
+  const prefersDark = window.matchMedia?.("(prefers-color-scheme: dark)").matches;
+  const theme = saved === "dark" || saved === "light" ? saved : prefersDark ? "dark" : "light";
+  document.documentElement.setAttribute("data-theme", theme);
+
+  document.getElementById("theme-toggle-btn")?.addEventListener("click", () => {
+    const current = document.documentElement.getAttribute("data-theme");
+    const next = current === "dark" ? "light" : "dark";
+    document.documentElement.setAttribute("data-theme", next);
+    window.localStorage.setItem(THEME_KEY, next);
+  });
+}
+
+export function initSoundToggle() {
+  const apply = (enabled) => {
+    document.documentElement.setAttribute("data-sound", enabled ? "on" : "off");
+    const btn = document.getElementById("sound-toggle-btn");
+    btn?.setAttribute("aria-pressed", String(enabled));
+    btn?.setAttribute("aria-label", enabled ? "Matikan efek suara" : "Nyalakan efek suara");
+  };
+  apply(isSoundEnabled());
+  document.getElementById("sound-toggle-btn")?.addEventListener("click", () => {
+    apply(toggleSound());
+  });
+}
+
+export function initSidebar() {
+  const sidebar = document.getElementById("sidebar");
+  const backdrop = document.getElementById("sidebar-backdrop");
+  const openBtn = document.getElementById("mobile-menu-btn");
+  const closeBtn = document.getElementById("sidebar-close");
+  const appShell = document.getElementById("app-shell");
+  const focusBtn = document.getElementById("focus-toggle-btn");
+
+  const close = () => {
+    sidebar?.classList.remove("open");
+    backdrop?.classList.remove("open");
+    openBtn?.setAttribute("aria-expanded", "false");
+  };
+
+  const open = () => {
+    sidebar?.classList.add("open");
+    backdrop?.classList.add("open");
+    openBtn?.setAttribute("aria-expanded", "true");
+  };
+
+  openBtn?.addEventListener("click", () => {
+    if (sidebar?.classList.contains("open")) close();
+    else open();
+  });
+  closeBtn?.addEventListener("click", close);
+  backdrop?.addEventListener("click", close);
+
+  // Close drawer on navigation click (mobile)
+  sidebar?.addEventListener("click", (e) => {
+    if (e.target.closest("a.nav-link") || e.target.closest("a.brand") || e.target.closest("a.sidebar-progress-card")) {
+      close();
+    }
+  });
+
+  // Focus mode (desktop)
+  focusBtn?.addEventListener("click", () => {
+    const isFocus = appShell.classList.toggle("focus-mode");
+    focusBtn.setAttribute("aria-pressed", String(isFocus));
+    focusBtn.setAttribute("aria-label", isFocus ? "Keluar dari mode fokus" : "Aktifkan mode fokus");
+  });
+
+  return { close };
+}
+
+export function updateSidebarProgressAndModules(progress, activeHash) {
+  const list = document.getElementById("sidebar-modules-list");
+  if (list) {
+    list.innerHTML = MODULES.map((m) => {
+      const done = progress.completedModules.includes(m.id);
+      const isActive = activeHash === `#/materi/${m.id}`;
+      return `
+        <a href="#/materi/${m.id}" class="nav-link ${isActive ? "active" : ""} ${done ? "completed" : ""}" data-route="materi-${m.id}">
+          <span class="nav-mod-num">${done ? "✓" : m.code}</span>
+          <span class="nav-link-text">${m.shortTitle}</span>
+        </a>`;
+    }).join("");
+  }
+
+  // Update generic nav links
+  document.querySelectorAll(".sidebar-nav a.nav-link[data-route]").forEach((a) => {
+    const route = a.dataset.route;
+    if (route.startsWith("materi-")) return;
+    const baseHash = activeHash.split("?")[0];
+    a.classList.toggle("active", baseHash === `#/${route}`);
+  });
+
+  const pct = getCompletionPercent(progress);
+  const doneCount = progress.completedModules.length;
+  const lv = getLevelInfo(progress.xp || 0);
+  const circ = 2 * Math.PI * 16; // 100.53
+  const ringFill = document.getElementById("sidebar-ring-fill");
+  const ringText = document.getElementById("sidebar-ring-text");
+  const levelTitle = document.getElementById("sidebar-level-title");
+  const progSub = document.getElementById("sidebar-progress-sub");
+  const topText = document.getElementById("topbar-progress-text");
+  const xpText = document.getElementById("topbar-xp-text");
+
+  if (ringFill) ringFill.style.strokeDashoffset = (circ * (1 - pct / 100)).toFixed(2);
+  if (ringText) ringText.textContent = `${pct}%`;
+  if (levelTitle) levelTitle.textContent = `Lv. ${lv.level} · ${lv.title}`;
+  if (progSub) progSub.textContent = `${lv.xp} XP · ${doneCount}/${MODULES.length} modul`;
+  if (topText) topText.textContent = `${pct}% Selesai`;
+  if (xpText) xpText.textContent = `Lv.${lv.level} · ${lv.xp} XP`;
+}
+
+export function initSearchModal() {
+  const modal = document.getElementById("search-modal");
+  const input = document.getElementById("search-input");
+  const resultsEl = document.getElementById("search-results");
+  const closeBtn = document.getElementById("close-search-modal");
+
+  const renderResults = (query) => {
+    const q = query.trim().toLowerCase();
+    const matches = q
+      ? SEARCH_INDEX.filter((item) => item.title.toLowerCase().includes(q) || item.keywords.includes(q) || item.snippet.toLowerCase().includes(q))
+      : SEARCH_INDEX.slice(0, 7);
+
+    if (!matches.length) {
+      resultsEl.innerHTML = `<div style="padding:20px;text-align:center;font-size:0.86rem;color:var(--text-secondary);">Tidak ditemukan hasil untuk "<strong>${q.replace(/</g, "&lt;")}</strong>".</div>`;
+      return;
+    }
+
+    resultsEl.innerHTML = matches
+      .map(
+        (m) => `
+      <a href="${m.route}" class="search-result-item">
+        <div class="search-result-title">
+          <span class="badge badge-blue" style="font-size:0.65rem;padding:1px 6px;">${m.category}</span>
+          <span>${m.title}</span>
+        </div>
+        <div class="search-result-snippet">${m.snippet}</div>
+      </a>`
+      )
+      .join("");
+  };
+
+  const open = () => {
+    modal.hidden = false;
+    input.value = "";
+    renderResults("");
+    setTimeout(() => input.focus(), 20);
+  };
+
+  const close = () => {
+    modal.hidden = true;
+  };
+
+  document.getElementById("open-search-sidebar")?.addEventListener("click", open);
+  document.getElementById("open-search-topbar")?.addEventListener("click", open);
+  closeBtn?.addEventListener("click", close);
+  modal?.addEventListener("click", (e) => {
+    if (e.target === modal) close();
+  });
+  resultsEl?.addEventListener("click", (e) => {
+    if (e.target.closest("a.search-result-item")) close();
+  });
+  input?.addEventListener("input", () => renderResults(input.value));
+
+  document.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      if (modal.hidden) open();
+      else close();
+    } else if (e.key === "Escape" && !modal.hidden) {
+      close();
+    }
+  });
+}
+
+export function showConfirm(title, message) {
+  return new Promise((resolve) => {
+    const modal = document.getElementById("confirm-modal");
+    const titleEl = document.getElementById("confirm-modal-title");
+    const msgEl = document.getElementById("confirm-modal-message");
+    const okBtn = document.getElementById("confirm-ok-btn");
+    const cancelBtn = document.getElementById("confirm-cancel-btn");
+
+    titleEl.textContent = title;
+    msgEl.textContent = message;
+    modal.hidden = false;
+    cancelBtn.focus();
+
+    const cleanup = (val) => {
+      modal.hidden = true;
+      okBtn.removeEventListener("click", onOk);
+      cancelBtn.removeEventListener("click", onCancel);
+      resolve(val);
+    };
+    const onOk = () => cleanup(true);
+    const onCancel = () => cleanup(false);
+
+    okBtn.addEventListener("click", onOk);
+    cancelBtn.addEventListener("click", onCancel);
+  });
+}
+
+export function showToast(message, type = "info") {
+  const container = document.getElementById("toast-container");
+  if (!container) return;
+  const el = document.createElement("div");
+  el.className = `toast ${type}`;
+  el.textContent = message;
+  container.appendChild(el);
+  setTimeout(() => {
+    el.style.opacity = "0";
+    el.style.transition = "opacity 200ms ease";
+    setTimeout(() => el.remove(), 220);
+  }, 2600);
+}
