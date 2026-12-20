@@ -27,7 +27,7 @@ import { getCompactLearningSummary } from "./progress.js";
 
 export const MAXI_MODES = [
   { id: "belajar", label: "Belajar Materi", placeholder: "Tanya konsep matriks yang ingin dipelajari pelan-pelan..." },
-  { id: "tanya", label: "Tanya Jawab", placeholder: "Tulis atau ucapkan pertanyaan tentang matriks..." },
+  { id: "tanya", label: "Ngobrol & Tanya", placeholder: "Ngobrol santai, bercanda, atau tanya apa aja ke Maxi..." },
   { id: "petunjuk", label: "Petunjuk Soal", placeholder: "Ceritakan soalnya, Maxi beri petunjuk tanpa bocorkan jawaban..." },
   { id: "periksa", label: "Periksa Jawaban", placeholder: "Tulis jawaban atau langkahmu agar Maxi periksa..." },
   { id: "latihan", label: "Latihan Bersama", placeholder: "Sebutkan topik latihan (mis. determinan 2x2) atau kirim jawabanmu..." },
@@ -897,7 +897,7 @@ export function initFloatingTutor(getProgress = null) {
         <div class="floating-ai-head-info">
           <div id="floating-maxi-avatar">${getMaxiSvg("happy", 40)}</div>
           <div>
-            <div class="floating-ai-title">Maxi · Tutor Matriks</div>
+            <div class="floating-ai-title">Maxi · Teman AI</div>
             <div class="floating-ai-sub" id="floating-ai-sub">Memeriksa koneksi...</div>
           </div>
         </div>
@@ -941,7 +941,7 @@ export function initFloatingTutor(getProgress = null) {
 
       <div class="floating-ai-messages" id="floating-ai-messages" aria-live="polite">
         <div class="chat-msg assistant" id="floating-ai-welcome">
-          Klik ikon target di atas untuk <strong>menunjuk soal/rumus di layar</strong>, pilih mode belajar, atau langsung tanya lewat suara maupun teks!
+          Hai! Aku Maxi. Kamu bebas ngobrol santai, bercanda, tanya apa aja, atau klik ikon target di atas buat bahas soal di layar!
         </div>
       </div>
 

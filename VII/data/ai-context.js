@@ -109,7 +109,7 @@ export function getRelevantLearningContext(message = "", moduleId = "") {
   }
 
   const top = scored.filter((s) => s.score > 0).slice(0, 2);
-  const selected = top.length ? top.map((s) => s.chunk) : [CONTEXT_CHUNKS[0], CONTEXT_CHUNKS[3]];
+  if (!top.length) return "";
 
-  return selected.map((c) => `[${c.title}]\n${c.content}`).join("\n\n");
+  return top.map((s) => `[${s.chunk.title}]\n${s.chunk.content}`).join("\n\n");
 }
