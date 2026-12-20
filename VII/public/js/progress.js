@@ -1,54 +1,40 @@
 /**
  * MATRIX LEARNING — Penyimpanan Progres Lokal (localStorage) & Dashboard Progres
+ * Menggunakan `learning-engine.js` untuk schema versioning v3, 5-level Mastery,
+ * rekomendasi adaptif, serta ekspor/impor cadangan progres JSON.
  */
 
 import { MODULES } from "/data/learning-content.js";
 import { ICONS } from "./icons.js";
 import { getMaxiSvg } from "./fun.js";
+import {
+  createDefaultProgress,
+  normalizeProgress,
+  getModuleMastery,
+  getAdaptiveRecommendation,
+  getCompactLearningSummary,
+  createProgressExportPayload,
+  parseImportedProgress,
+} from "./learning-engine.js";
+
+export {
+  createDefaultProgress,
+  normalizeProgress,
+  getModuleMastery,
+  getAdaptiveRecommendation,
+  getCompactLearningSummary,
+  createProgressExportPayload,
+  parseImportedProgress,
+};
 
 const STORAGE_KEY = "matrix_learning_progress_v1";
-
-export function createDefaultProgress() {
-  return {
-    schemaVersion: 2,
-    completedModules: [],
-    lastOpenedModule: null,
-    bookmarks: [],
-    quizScores: {},
-    finalEvaluationScores: [],
-    usedMatrixLab: false,
-    xp: 0,
-    masteredFlashcards: [],
-    checkpointsDone: [],
-    xpAwardedKeys: [],
-    updatedAt: new Date().toISOString(),
-  };
-}
 
 export function loadProgress() {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return createDefaultProgress();
     const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object") return createDefaultProgress();
-    return {
-      schemaVersion: 2,
-      completedModules: Array.isArray(parsed.completedModules)
-        ? [...new Set(parsed.completedModules.filter((n) => Number.isInteger(n) && n >= 1 && n <= 6))]
-        : [],
-      lastOpenedModule: Number.isInteger(parsed.lastOpenedModule) ? parsed.lastOpenedModule : null,
-      bookmarks: Array.isArray(parsed.bookmarks)
-        ? [...new Set(parsed.bookmarks.filter((n) => Number.isInteger(n) && n >= 1 && n <= 6))]
-        : [],
-      quizScores: parsed.quizScores && typeof parsed.quizScores === "object" ? parsed.quizScores : {},
-      finalEvaluationScores: Array.isArray(parsed.finalEvaluationScores) ? parsed.finalEvaluationScores : [],
-      usedMatrixLab: Boolean(parsed.usedMatrixLab),
-      xp: Number.isFinite(parsed.xp) && parsed.xp >= 0 ? Math.floor(parsed.xp) : 0,
-      masteredFlashcards: Array.isArray(parsed.masteredFlashcards) ? [...new Set(parsed.masteredFlashcards)] : [],
-      checkpointsDone: Array.isArray(parsed.checkpointsDone) ? [...new Set(parsed.checkpointsDone)] : [],
-      xpAwardedKeys: Array.isArray(parsed.xpAwardedKeys) ? [...new Set(parsed.xpAwardedKeys)] : [],
-      updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : new Date().toISOString(),
-    };
+    return normalizeProgress(parsed);
   } catch {
     return createDefaultProgress();
   }
@@ -105,9 +91,9 @@ export function getCompletionPercent(progress, totalModules = MODULES.length) {
 }
 
 export function getAchievements(progress) {
-  const quizVals = Object.values(progress.quizScores);
+  const quizVals = Object.values(progress.quizScores || {});
   const hasPerfectQuiz = quizVals.some((q) => q.bestScore === 100);
-  const hasHighEval = progress.finalEvaluationScores.some((e) => e.score >= 80);
+  const hasHighEval = (progress.finalEvaluationScores || []).some((e) => e.score >= 80);
 
   return [
     {
@@ -150,7 +136,7 @@ export function getAchievements(progress) {
       id: "eval-done",
       title: "Tuntas Evaluasi",
       desc: "Menyelesaikan Evaluasi Akhir.",
-      unlocked: progress.finalEvaluationScores.length >= 1,
+      unlocked: (progress.finalEvaluationScores || []).length >= 1,
     },
     {
       id: "master-eval",
@@ -186,7 +172,7 @@ function formatDate(iso) {
 
 export function renderProgressPage(container, progress, callbacks = {}) {
   const pct = getCompletionPercent(progress);
-  const quizKeys = Object.keys(progress.quizScores);
+  const quizKeys = Object.keys(progress.quizScores || {});
   const avgQuiz = quizKeys.length
     ? Math.round(quizKeys.reduce((s, k) => s + (progress.quizScores[k]?.bestScore || 0), 0) / quizKeys.length)
     : null;
@@ -197,19 +183,36 @@ export function renderProgressPage(container, progress, callbacks = {}) {
   const unlockedCount = achievements.filter((a) => a.unlocked).length;
   const bookmarkedModules = MODULES.filter((m) => progress.bookmarks.includes(m.id));
   const lv = getLevelInfo(progress.xp || 0);
+  const rec = getAdaptiveRecommendation(progress);
+  const masteredCount = MODULES.filter((m) => getModuleMastery(progress, m.id).level >= 4).length;
 
   container.innerHTML = `
     <div class="page-banner bg-matrix-dots" style="--mod-accent:var(--blue)">
       <div class="banner-meta">
-        <span class="badge badge-blue">Penyimpanan Lokal</span>
+        <span class="badge badge-blue">Penyimpanan Lokal · v${progress.schemaVersion || 3}</span>
         <span class="badge">Diperbarui: ${formatDate(progress.updatedAt)}</span>
       </div>
-      <h2>Progres &amp; Pencapaianmu</h2>
-      <p>Kumpulkan XP dengan menyelesaikan modul, Flashcard 3D, Matrix Lab, kuis, dan evaluasi akhir!</p>
+      <h2>Progres &amp; Penguasaan Materimu</h2>
+      <p>Pantau tingkat penguasaan tiap modul berdasarkan bukti nyata (bacaan, checkpoint, dan kuis), serta ekspor cadangan progres kapan saja.</p>
       <div class="banner-actions">
+        <button type="button" class="btn btn-secondary btn-sm" id="export-progress-btn">Ekspor Progres (JSON)</button>
+        <button type="button" class="btn btn-secondary btn-sm" id="import-progress-btn">Impor Progres</button>
+        <input type="file" id="import-progress-file" accept="application/json,.json" hidden />
         <button type="button" class="btn btn-danger btn-sm" id="reset-progress-btn">${ICONS.trash}<span>Reset Progres</span></button>
       </div>
     </div>
+
+    <section class="adaptive-card" aria-label="Rekomendasi langkah belajar adaptif">
+      <div class="adaptive-card-body">
+        <div class="badge badge-blue" style="margin-bottom:6px;">Rekomendasi Langkah Berikutnya</div>
+        <h3 style="margin:0 0 4px;">${rec.title}</h3>
+        <p style="margin:0;color:var(--text-secondary);font-size:0.9rem;">${rec.reason}</p>
+      </div>
+      <div class="adaptive-card-actions">
+        <a href="${rec.route}" class="btn btn-primary btn-sm">${rec.actionLabel}</a>
+        ${rec.secondaryRoute ? `<a href="${rec.secondaryRoute}" class="btn btn-secondary btn-sm">${rec.secondaryLabel}</a>` : ""}
+      </div>
+    </section>
 
     <section class="level-banner" aria-label="Level dan XP">
       ${getMaxiSvg(lv.level >= 4 ? "cheer" : "happy", 82)}
@@ -229,7 +232,7 @@ export function renderProgressPage(container, progress, callbacks = {}) {
       <div class="stat-card">
         <div class="stat-label">Penyelesaian Modul</div>
         <div class="stat-value">${pct}%</div>
-        <div style="font-size:0.78rem;color:var(--text-secondary);">${progress.completedModules.length} / ${MODULES.length} modul</div>
+        <div style="font-size:0.78rem;color:var(--text-secondary);">${progress.completedModules.length} / ${MODULES.length} selesai · ${masteredCount} Menguasai</div>
         <div class="progress-bar-track"><div class="progress-bar-fill" style="width:${pct}%"></div></div>
       </div>
       <div class="stat-card">
@@ -250,13 +253,13 @@ export function renderProgressPage(container, progress, callbacks = {}) {
     </div>
 
     <section class="content-section">
-      <h3>Status Tiap Modul &amp; Kuis</h3>
+      <h3>Status Penguasaan Tiap Modul &amp; Kuis</h3>
       <div class="table-wrap">
         <table class="data-table">
           <thead>
             <tr>
               <th>Modul</th>
-              <th>Status Materi</th>
+              <th>Penguasaan (Mastery)</th>
               <th class="num">Kuis Terbaik</th>
               <th class="num">Percobaan</th>
               <th>Aksi</th>
@@ -264,12 +267,12 @@ export function renderProgressPage(container, progress, callbacks = {}) {
           </thead>
           <tbody>
             ${MODULES.map((m) => {
-              const done = progress.completedModules.includes(m.id);
+              const mastery = getModuleMastery(progress, m.id);
               const q = progress.quizScores[m.id];
               return `
                 <tr>
                   <td><strong>${m.code}. ${m.title}</strong></td>
-                  <td>${done ? `<span class="badge badge-success">${ICONS.check} Selesai</span>` : `<span class="badge">Belum selesai</span>`}</td>
+                  <td><span class="${mastery.badgeClass} mastery-badge">${mastery.label}</span></td>
                   <td class="num">${q ? `<strong>${q.bestScore}%</strong>` : "—"}</td>
                   <td class="num">${q ? q.attempts : 0}</td>
                   <td>
@@ -352,10 +355,42 @@ export function renderProgressPage(container, progress, callbacks = {}) {
     </section>
 
     <div class="callout-definition" style="font-size:0.86rem;">
-      <div class="callout-label">${ICONS.info} Tentang Penyimpanan Data</div>
-      <p>Data progres disimpan secara lokal di <strong>browser dan perangkat ini</strong> menggunakan <code>localStorage</code>. Data tidak dikirim ke server dan tidak otomatis tersinkronisasi ke perangkat lain.</p>
+      <div class="callout-label">${ICONS.info} Tentang Penyimpanan Data &amp; Cadangan</div>
+      <p>Data progres disimpan secara lokal di <strong>browser dan perangkat ini</strong> menggunakan <code>localStorage</code>. Kamu bisa menggunakan tombol <strong>Ekspor Progres (JSON)</strong> untuk menyimpan cadangan atau memindahkannya ke perangkat lain lewat <strong>Impor Progres</strong>.</p>
     </div>
   `;
+
+  container.querySelector("#export-progress-btn")?.addEventListener("click", () => {
+    const payload = createProgressExportPayload(progress);
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `matrix-learning-progres-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    callbacks.onExportDone?.();
+  });
+
+  const fileInput = container.querySelector("#import-progress-file");
+  container.querySelector("#import-progress-btn")?.addEventListener("click", () => {
+    fileInput?.click();
+  });
+
+  fileInput?.addEventListener("change", () => {
+    const file = fileInput.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = parseImportedProgress(reader.result);
+      callbacks.onImportProgress?.(result);
+    };
+    reader.onerror = () => {
+      callbacks.onImportProgress?.({ ok: false, error: "Gagal membaca file progres." });
+    };
+    reader.readAsText(file);
+    fileInput.value = "";
+  });
 
   container.querySelector("#reset-progress-btn")?.addEventListener("click", () => {
     callbacks.onRequestReset?.();

@@ -1756,3 +1756,182 @@ body.maxi-pointing {
     font-size: 0.95rem;
   }
 }
+
+/* ==========================================================================
+   Maxi 6-Mode Chips, Voice Settings Panel, Safe Nav Buttons & Adaptive Card
+   ========================================================================== */
+
+.mode-chip-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 10px 14px;
+  background: var(--surface-alt);
+  border-bottom: 1px solid var(--border);
+}
+
+.mode-chip-bar.compact {
+  padding: 7px 10px;
+  gap: 5px;
+}
+
+.mode-chip {
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all var(--transition);
+}
+
+.mode-chip-bar.compact .mode-chip {
+  padding: 3px 9px;
+  font-size: 0.7rem;
+}
+
+.mode-chip:hover {
+  border-color: var(--blue);
+  color: var(--blue);
+  background: var(--blue-soft);
+}
+
+.mode-chip.active {
+  background: var(--blue);
+  border-color: var(--blue);
+  color: #FFFFFF;
+}
+
+.voice-settings-panel {
+  margin-bottom: 14px;
+  border: 1.5px solid var(--border-strong);
+  border-radius: 14px;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.voice-settings-panel > summary {
+  cursor: pointer;
+  padding: 10px 14px;
+  font-weight: 700;
+  font-size: 0.86rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: var(--surface-alt);
+  list-style: none;
+}
+
+.voice-settings-panel > summary::-webkit-details-marker {
+  display: none;
+}
+
+.voice-settings-body {
+  padding: 12px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.voice-setting-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.voice-setting-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 0.82rem;
+}
+
+.voice-setting-row label {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.voice-setting-checks {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.voice-check-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.ai-nav-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.ai-nav-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--blue-soft-border);
+  background: var(--blue-soft);
+  color: var(--blue);
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all var(--transition);
+}
+
+.ai-nav-btn:hover {
+  background: var(--blue);
+  color: #FFFFFF;
+}
+
+.adaptive-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 16px 18px;
+  margin-bottom: 18px;
+  border-radius: 18px;
+  background: linear-gradient(135deg, var(--surface) 0%, var(--blue-soft) 100%);
+  border: 1.5px solid var(--blue-soft-border);
+}
+
+.adaptive-card-body {
+  flex: 1;
+  min-width: 220px;
+}
+
+.adaptive-card-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.badge-soft {
+  background: var(--surface-alt);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-strong);
+}
+
+.mastery-badge {
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  .voice-setting-grid {
+    grid-template-columns: 1fr;
+  }
+}

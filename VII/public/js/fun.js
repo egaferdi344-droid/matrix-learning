@@ -1,24 +1,43 @@
 /**
- * MATRIX LEARNING — Maskot "Maxi", Confetti, Sound Effects & XP Burst
- * Ringan, 100% Vanilla JS + inline SVG + Canvas 2D + Web Audio API.
+ * MATRIX LEARNING — Maskot "Maxi", Confetti, Sound Effects,
+ * serta Pengelola Suara & Mikrofon Terpusat (Single Session + State Machine).
+ * 100% Vanilla JS + inline SVG + Canvas 2D + Web Audio API + Web Speech API.
  */
 
 const SOUND_KEY = "matrix_learning_sound";
+const VOICE_PREFS_KEY = "matrix_learning_voice_prefs_v1";
+const LEGACY_VOICE_AUTO_KEY = "matrix_learning_voice_auto";
+const LEGACY_VOICE_STYLE_KEY = "matrix_learning_voice_style";
+const LEGACY_VOICE_NAME_KEY = "matrix_learning_voice_name";
+
 let audioCtx = null;
 
+function getStorage() {
+  try {
+    return typeof window !== "undefined" && window.localStorage ? window.localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+/* ==========================================================================
+   Efek Suara UI (Web Audio API)
+   ========================================================================== */
+
 export function isSoundEnabled() {
-  const saved = window.localStorage.getItem(SOUND_KEY);
-  return saved !== "off";
+  const st = getStorage();
+  return st ? st.getItem(SOUND_KEY) !== "off" : true;
 }
 
 export function toggleSound() {
   const next = !isSoundEnabled();
-  window.localStorage.setItem(SOUND_KEY, next ? "on" : "off");
+  getStorage()?.setItem(SOUND_KEY, next ? "on" : "off");
   if (next) playSound("pop");
   return next;
 }
 
 function getAudioCtx() {
+  if (typeof window === "undefined") return null;
   if (!audioCtx) {
     const Ctx = window.AudioContext || window.webkitAudioContext;
     if (Ctx) audioCtx = new Ctx();
@@ -70,12 +89,12 @@ export function playSound(type = "pop") {
       tone(220, 0.1, 0.18, "triangle", 0.06);
     }
   } catch {
-    // Abaikan jika browser memblokir audio autoplay
+    // Abaikan jika browser memblokir autoplay audio
   }
 }
 
 export function launchConfetti(count = 75) {
-  if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+  if (typeof window === "undefined" || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
 
   const canvas = document.createElement("canvas");
   canvas.className = "confetti-canvas";
@@ -138,6 +157,7 @@ export function launchConfetti(count = 75) {
 }
 
 export function showXpBurst(amount, reason = "") {
+  if (typeof document === "undefined") return;
   const el = document.createElement("div");
   el.className = "xp-burst";
   el.setAttribute("aria-live", "polite");
@@ -146,10 +166,11 @@ export function showXpBurst(amount, reason = "") {
   setTimeout(() => el.remove(), 1900);
 }
 
-/**
- * Maskot Maxi — Robot Digital Mini Berartikulasi (Kepala, Visor LED, Lengan, Kaki Berjalan)
- * mood: "happy" | "walk" | "thinking" | "listening" | "speaking" | "cheer" | "encourage" | "wave"
- */
+/* ==========================================================================
+   Maskot Maxi — Robot Digital Mini Berartikulasi
+   mood: "happy" | "walk" | "thinking" | "listening" | "speaking" | "cheer" | "encourage" | "wave"
+   ========================================================================== */
+
 export function getMaxiSvg(mood = "happy", size = 96) {
   let visorEyes = `
     <g class="robot-eyes-blink">
@@ -252,13 +273,8 @@ export function getMaxiSvg(mood = "happy", size = 96) {
           <stop offset="100%" stop-color="#4F46E5"/>
         </linearGradient>
       </defs>
-
-      <!-- Ground hover shadow -->
       <ellipse class="robot-shadow" cx="60" cy="121" rx="25" ry="5" fill="rgba(15, 23, 42, 0.22)"/>
-
-      <!-- Articulated Body Wrapper -->
       <g class="robot-body-float">
-        <!-- Left & Right Legs (articulated separately for walking) -->
         <g class="robot-leg-l">
           <rect x="42" y="99" width="12" height="14" rx="6" fill="#1E3A8A"/>
           <rect x="40" y="108" width="16" height="7" rx="3.5" fill="#3B82F6"/>
@@ -267,94 +283,236 @@ export function getMaxiSvg(mood = "happy", size = 96) {
           <rect x="66" y="99" width="12" height="14" rx="6" fill="#1E3A8A"/>
           <rect x="64" y="108" width="16" height="7" rx="3.5" fill="#3B82F6"/>
         </g>
-
-        <!-- Left Arm (articulated) -->
         <g class="robot-arm-l">
           <circle cx="31" cy="76" r="5" fill="#1E3A8A"/>
           <path d="M29 76 Q14 78 16 92" stroke="#93C5FD" stroke-width="7.5" stroke-linecap="round" fill="none"/>
           <circle cx="16" cy="94" r="5.5" fill="#3B82F6" stroke="#1E3A8A" stroke-width="1.5"/>
         </g>
-
-        <!-- Right Arm (articulated) -->
         <g class="robot-arm-r">
           <circle cx="89" cy="76" r="5" fill="#1E3A8A"/>
           <path d="M91 76 Q106 78 104 92" stroke="#93C5FD" stroke-width="7.5" stroke-linecap="round" fill="none"/>
           <circle cx="104" cy="94" r="5.5" fill="#3B82F6" stroke="#1E3A8A" stroke-width="1.5"/>
         </g>
-
-        <!-- Torso -->
         <rect x="36" y="67" width="48" height="36" rx="15" fill="url(#robotChestGrad)" stroke="#1E3A8A" stroke-width="2.2"/>
-        <!-- Matrix Core Panel on Chest -->
         <rect x="47" y="74" width="26" height="18" rx="6" fill="#0F172A" stroke="#60A5FA" stroke-width="1.5"/>
         <rect x="52" y="78" width="5.5" height="4.5" rx="1.2" fill="${coreColor}"/>
         <rect x="62.5" y="78" width="5.5" height="4.5" rx="1.2" fill="#FFFFFF"/>
         <rect x="52" y="84.5" width="5.5" height="4.5" rx="1.2" fill="#FFFFFF"/>
         <rect x="62.5" y="84.5" width="5.5" height="4.5" rx="1.2" fill="${coreColor}"/>
-
-        <!-- Neck -->
         <rect x="53" y="61" width="14" height="8" rx="3" fill="#1E3A8A"/>
-
-        <!-- Head Group (tilts & nods) -->
         <g class="robot-head">
-          <!-- Antenna -->
           <line x1="60" y1="22" x2="60" y2="12" stroke="#3B82F6" stroke-width="3.5" stroke-linecap="round"/>
           <circle cx="60" cy="10" r="5.5" fill="${antennaColor}" stroke="#FFFFFF" stroke-width="1.8"/>
-
-          <!-- Headset / Bracket Ears -->
           <rect x="20" y="34" width="9" height="20" rx="4.5" fill="#F59E0B" stroke="#1E3A8A" stroke-width="1.8"/>
           <rect x="91" y="34" width="9" height="20" rx="4.5" fill="#F59E0B" stroke="#1E3A8A" stroke-width="1.8"/>
-
-          <!-- 3D Rounded Helmet -->
           <rect x="26" y="21" width="68" height="44" rx="19" fill="url(#robotShellGrad)" stroke="#1E3A8A" stroke-width="2.2"/>
-          <!-- Visor Glossy Screen -->
           <rect x="33" y="28" width="54" height="32" rx="13" fill="#0F172A"/>
-          <!-- Subtle glass shine -->
           <path d="M38 31 H64" stroke="rgba(255,255,255,0.22)" stroke-width="2.2" stroke-linecap="round"/>
-
-          <!-- LED Cheeks -->
           <ellipse cx="40" cy="49" rx="3.5" ry="2" fill="#F472B6" opacity="0.7"/>
           <ellipse cx="80" cy="49" rx="3.5" ry="2" fill="#F472B6" opacity="0.7"/>
-
-          <!-- LED Eyes & Mouth -->
           ${visorEyes}
           ${visorMouth}
         </g>
       </g>
-
       ${extra}
     </svg>
   `;
 }
 
 export function emitStruggleSignal(topic = "") {
+  if (typeof window === "undefined") return;
   window.dispatchEvent(new CustomEvent("maxi:struggle", { detail: { topic } }));
 }
 
 /* ==========================================================================
-   Web Speech API Helpers (Tanya Lisan & Jawab Lisan Bahasa Indonesia)
+   Konfigurasi & Preferensi Suara Maxi (Web Speech API + Abstraksi Provider)
    ========================================================================== */
 
-const VOICE_AUTO_KEY = "matrix_learning_voice_auto";
+export const MAXI_STATES = Object.freeze({
+  IDLE: "IDLE",
+  LISTENING: "LISTENING",
+  THINKING: "THINKING",
+  SPEAKING: "SPEAKING",
+  PAUSED: "PAUSED",
+  ERROR: "ERROR",
+});
+
+// Nilai pitch & rate dibuat realistis agar suara perempuan muda terdengar natural (tidak dibuat-buat)
+export const VOICE_STYLES = {
+  ceria: { label: "Ceria", pitch: 1.12, rateMultiplier: 1.03 },
+  hangat: { label: "Hangat", pitch: 1.04, rateMultiplier: 0.99 },
+  santai: { label: "Santai", pitch: 0.96, rateMultiplier: 0.94 },
+};
+
+export function getVoicePrefs() {
+  const st = getStorage();
+  const defaults = {
+    autoSpeak: true,
+    proactiveVoice: false, // Default OFF: bubble visual saja agar Maxi tidak tiba-tiba bicara sendiri
+    wakeModeEnabled: false, // Default OFF: diaktifkan eksplisit oleh pengguna
+    voiceName: "",
+    voiceStyle: "ceria",
+    rate: 1.0,
+  };
+  if (!st) return defaults;
+
+  try {
+    const raw = st.getItem(VOICE_PREFS_KEY);
+    if (raw) {
+      const p = JSON.parse(raw);
+      return {
+        autoSpeak: typeof p.autoSpeak === "boolean" ? p.autoSpeak : defaults.autoSpeak,
+        proactiveVoice: Boolean(p.proactiveVoice),
+        wakeModeEnabled: Boolean(p.wakeModeEnabled),
+        voiceName: typeof p.voiceName === "string" ? p.voiceName : "",
+        voiceStyle: VOICE_STYLES[p.voiceStyle] ? p.voiceStyle : "ceria",
+        rate: Number.isFinite(p.rate) ? Math.min(1.25, Math.max(0.8, p.rate)) : 1.0,
+      };
+    }
+    // Migrasi preferensi lama bila ada
+    const legacyAuto = st.getItem(LEGACY_VOICE_AUTO_KEY);
+    const legacyStyle = st.getItem(LEGACY_VOICE_STYLE_KEY);
+    const legacyName = st.getItem(LEGACY_VOICE_NAME_KEY);
+    return {
+      ...defaults,
+      autoSpeak: legacyAuto !== "off",
+      voiceStyle: VOICE_STYLES[legacyStyle] ? legacyStyle : "ceria",
+      voiceName: legacyName || "",
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+export function saveVoicePrefs(patch) {
+  const next = { ...getVoicePrefs(), ...patch };
+  if (!VOICE_STYLES[next.voiceStyle]) next.voiceStyle = "ceria";
+  next.rate = Math.min(1.25, Math.max(0.8, Number(next.rate) || 1.0));
+  getStorage()?.setItem(VOICE_PREFS_KEY, JSON.stringify(next));
+  return next;
+}
 
 export function isVoiceAutoSpeak() {
-  return window.localStorage.getItem(VOICE_AUTO_KEY) !== "off";
+  return getVoicePrefs().autoSpeak;
 }
 
 export function setVoiceAutoSpeak(enabled) {
-  window.localStorage.setItem(VOICE_AUTO_KEY, enabled ? "on" : "off");
+  saveVoicePrefs({ autoSpeak: Boolean(enabled) });
+}
+
+export function getVoiceStyle() {
+  return getVoicePrefs().voiceStyle;
+}
+
+export function cycleVoiceStyle() {
+  const keys = Object.keys(VOICE_STYLES);
+  const current = getVoiceStyle();
+  const next = keys[(keys.indexOf(current) + 1) % keys.length];
+  saveVoicePrefs({ voiceStyle: next });
+  return next;
+}
+
+export function setSelectedVoiceName(name) {
+  saveVoicePrefs({ voiceName: name || "" });
 }
 
 export function isSpeechInputSupported() {
-  return Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
+  return typeof window !== "undefined" && Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
 }
 
 export function isSpeechOutputSupported() {
-  return Boolean(window.speechSynthesis && typeof window.SpeechSynthesisUtterance === "function");
+  return (
+    typeof window !== "undefined" &&
+    Boolean(window.speechSynthesis && typeof window.SpeechSynthesisUtterance === "function")
+  );
+}
+
+let cachedVoices = [];
+if (typeof window !== "undefined" && window.speechSynthesis) {
+  const refreshVoices = () => {
+    try {
+      cachedVoices = window.speechSynthesis.getVoices() || [];
+    } catch {}
+  };
+  refreshVoices();
+  window.speechSynthesis.addEventListener?.("voiceschanged", refreshVoices);
+}
+
+/**
+ * Memberi skor setiap suara untuk memilih suara perempuan muda Indonesia paling natural.
+ * Fungsi murni agar mudah diuji lewat unit test.
+ */
+export function scoreIndonesianFemaleVoice(voice) {
+  if (!voice || !voice.name) return -1;
+  const lang = String(voice.lang || "").toLowerCase();
+  const name = String(voice.name || "");
+  if (!lang.startsWith("id")) return -1;
+
+  let score = 10;
+  // Indikator suara perempuan Indonesia yang dikenal di Windows/Edge/macOS/Android
+  if (/\b(gadis|damayanti|putri|siti|female|woman|perempuan)\b/i.test(name)) score += 45;
+  // Indikator suara natural/neural
+  if (/\b(natural|neural|online|enhanced|premium)\b/i.test(name)) score += 25;
+  // Hindari suara laki-laki bila ada suara perempuan
+  if (/\b(ardi|andika|male|man|laki)\b/i.test(name)) score -= 20;
+  // Suara lokal OS mendukung pitch/intonasi lebih baik dibanding jaringan Google default
+  if (voice.localService) score += 10;
+  if (/google/i.test(name)) score -= 8;
+
+  return score;
+}
+
+export function getIndonesianVoices(voiceListOverride = null) {
+  const voices = Array.isArray(voiceListOverride)
+    ? voiceListOverride
+    : cachedVoices.length
+    ? cachedVoices
+    : typeof window !== "undefined" && window.speechSynthesis
+    ? window.speechSynthesis.getVoices() || []
+    : [];
+  return voices
+    .filter((v) => v && String(v.lang || "").toLowerCase().startsWith("id"))
+    .sort((a, b) => scoreIndonesianFemaleVoice(b) - scoreIndonesianFemaleVoice(a));
+}
+
+export function pickBestIndonesianVoice(voiceListOverride = null, preferredName = null) {
+  const idVoices = getIndonesianVoices(voiceListOverride);
+  if (!idVoices.length) return null;
+
+  const targetName = preferredName !== null ? preferredName : getVoicePrefs().voiceName;
+  if (targetName) {
+    const exact = idVoices.find((v) => v.name === targetName);
+    if (exact) return exact;
+  }
+  return idVoices[0];
+}
+
+export function getVoiceQualityInfo(voiceListOverride = null) {
+  const idVoices = getIndonesianVoices(voiceListOverride);
+  const chosen = pickBestIndonesianVoice(voiceListOverride);
+  if (!idVoices.length || !chosen) {
+    return {
+      hasIndonesian: false,
+      hasNaturalFemale: false,
+      chosenName: "",
+      note: "Browser ini belum menyediakan suara Bahasa Indonesia bawaan. Maxi akan memakai suara sistem default.",
+    };
+  }
+  const hasNaturalFemale = scoreIndonesianFemaleVoice(chosen) >= 50;
+  return {
+    hasIndonesian: true,
+    hasNaturalFemale,
+    chosenName: chosen.name,
+    note: hasNaturalFemale
+      ? `Menggunakan suara natural: ${chosen.name}.`
+      : `Menggunakan suara perangkat: ${chosen.name}. Jika ingin suara perempuan Indonesia yang lebih natural, coba Microsoft Edge (Microsoft Gadis Natural).`,
+  };
 }
 
 export function cleanMathTextForSpeech(raw) {
   if (!raw || typeof raw !== "string") return "";
   return raw
+    .replace(/\[NAV:[^\]]+\]/g, " ")
     .replace(/\$\$/g, " ")
     .replace(/\$/g, " ")
     .replace(/\\det\(([^)]+)\)/g, "determinan $1")
@@ -378,56 +536,8 @@ export function cleanMathTextForSpeech(raw) {
     .trim();
 }
 
-let activeSpeechSeq = 0;
-let cachedVoices = [];
-
-const VOICE_STYLE_KEY = "matrix_learning_voice_style";
-export const VOICE_STYLES = {
-  ceria: { label: "Ceria", pitch: 1.22, rate: 1.05 },
-  hangat: { label: "Hangat", pitch: 1.1, rate: 1.0 },
-  santai: { label: "Santai", pitch: 0.96, rate: 0.98 },
-};
-
-export function getVoiceStyle() {
-  const saved = window.localStorage.getItem(VOICE_STYLE_KEY);
-  return VOICE_STYLES[saved] ? saved : "ceria";
-}
-
-export function cycleVoiceStyle() {
-  const keys = Object.keys(VOICE_STYLES);
-  const current = getVoiceStyle();
-  const next = keys[(keys.indexOf(current) + 1) % keys.length];
-  window.localStorage.setItem(VOICE_STYLE_KEY, next);
-  return next;
-}
-
-if (typeof window !== "undefined" && window.speechSynthesis) {
-  const refreshVoices = () => {
-    try {
-      cachedVoices = window.speechSynthesis.getVoices() || [];
-    } catch {}
-  };
-  refreshVoices();
-  window.speechSynthesis.addEventListener?.("voiceschanged", refreshVoices);
-}
-
-function pickBestIndonesianVoice() {
-  const voices = cachedVoices.length ? cachedVoices : (window.speechSynthesis.getVoices() || []);
-  const idVoices = voices.filter((v) => v.lang && v.lang.toLowerCase().startsWith("id"));
-  if (!idVoices.length) return null;
-
-  // Hindari suara Google Asisten yang kaku jika ada suara natural lain (Gadis / Ardi / Damayanti / Natural / Neural)
-  const nonGoogle = idVoices.filter((v) => !/google/i.test(v.name));
-  const preferredPool = nonGoogle.length ? nonGoogle : idVoices;
-
-  return (
-    preferredPool.find((v) => /gadis|damayanti|natural|neural|andika|ardi/i.test(v.name)) ||
-    preferredPool[0]
-  );
-}
-
-function splitIntoSpeechChunks(text, maxLen = 165) {
-  const sentences = text
+export function splitIntoSpeechChunks(text, maxLen = 165) {
+  const sentences = String(text || "")
     .split(/(?<=[.!?])\s+/)
     .map((s) => s.trim())
     .filter(Boolean);
@@ -441,7 +551,6 @@ function splitIntoSpeechChunks(text, maxLen = 165) {
       if (s.length <= maxLen) {
         current = s;
       } else {
-        // Pecah kalimat super panjang pada koma agar tidak tersendat
         const parts = s.split(/,\s*/);
         let sub = "";
         for (const p of parts) {
@@ -460,109 +569,412 @@ function splitIntoSpeechChunks(text, maxLen = 165) {
   return chunks;
 }
 
-export function stopRobotSpeech() {
-  activeSpeechSeq++;
-  try {
-    if (isSpeechOutputSupported()) {
-      window.speechSynthesis.cancel();
-    }
-  } catch {
-    // Abaikan
+export function isLikelySelfEcho(transcript, lastSpokenText, elapsedMs) {
+  if (!transcript || !lastSpokenText || elapsedMs > 7000) return false;
+  const norm = (s) =>
+    String(s)
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, "")
+      .split(/\s+/)
+      .filter((w) => w.length > 2);
+  const words = norm(transcript);
+  if (!words.length) return false;
+  const spokenSet = new Set(norm(lastSpokenText));
+  let hits = 0;
+  for (const w of words) {
+    if (spokenSet.has(w)) hits++;
   }
+  return hits / words.length >= 0.45;
 }
 
-export function speakRobotText(text, { onStart, onEnd } = {}) {
-  if (!isSpeechOutputSupported()) {
-    onEnd?.();
-    return false;
-  }
-  const spoken = cleanMathTextForSpeech(text);
-  if (!spoken) {
-    onEnd?.();
-    return false;
+/* ==========================================================================
+   Single Voice & Microphone Session Controller (Anti-Loop & Anti-Konflik)
+   ========================================================================== */
+
+export function createMaxiVoiceSession({
+  speechSynthesisObj = null,
+  synth: synthOpt = null,
+  SpeechRecognitionCtor = null,
+  RecognitionCtor = null,
+  UtteranceCtor = null,
+} = {}) {
+  const synth = synthOpt || speechSynthesisObj || (typeof window !== "undefined" ? window.speechSynthesis : null);
+  const SRCtor =
+    RecognitionCtor ||
+    SpeechRecognitionCtor ||
+    (typeof window !== "undefined" ? window.SpeechRecognition || window.webkitSpeechRecognition : null);
+  const UtterCtor =
+    UtteranceCtor || (typeof SpeechSynthesisUtterance !== "undefined" ? SpeechSynthesisUtterance : null);
+
+  let state = MAXI_STATES.IDLE;
+  let speechSeq = 0;
+  let pendingEndCb = null;
+  let lastSpokenClean = "";
+  let lastSpokenEndedAt = 0;
+
+  // Single recognizer lock: hanya boleh 1 recognizer aktif (manual ATAU wake)
+  let activeRec = null;
+  let activeRecKind = null; // "manual" | "wake" | null
+  let wakeCallback = null;
+  let wakeRetryCount = 0;
+  let wakeRestartTimer = null;
+  let manualStarting = false;
+
+  const listeners = new Set();
+
+  function setState(next, detail = "") {
+    state = next;
+    listeners.forEach((cb) => {
+      try {
+        cb(state, detail);
+      } catch {}
+    });
   }
 
-  try {
-    const seq = ++activeSpeechSeq;
-    window.speechSynthesis.cancel();
+  function getState() {
+    return state;
+  }
 
+  function subscribe(cb) {
+    listeners.add(cb);
+    return () => listeners.delete(cb);
+  }
+
+  function stopActiveRecognition({ keepWakeDesired = false } = {}) {
+    clearTimeout(wakeRestartTimer);
+    wakeRestartTimer = null;
+    if (!keepWakeDesired) {
+      wakeCallback = null;
+      wakeRetryCount = 0;
+    }
+    if (activeRec) {
+      const rec = activeRec;
+      activeRec = null;
+      activeRecKind = null;
+      try {
+        rec.onresult = null;
+        rec.onerror = null;
+        rec.onend = null;
+        rec.abort();
+      } catch {}
+    }
+    if (state === MAXI_STATES.LISTENING) {
+      setState(MAXI_STATES.IDLE);
+    }
+  }
+
+  function stopSpeech() {
+    speechSeq++;
+    const cb = pendingEndCb;
+    pendingEndCb = null;
+    try {
+      synth?.cancel?.();
+    } catch {}
+    if (state === MAXI_STATES.SPEAKING) {
+      lastSpokenEndedAt = Date.now();
+      setState(MAXI_STATES.IDLE);
+    }
+    if (typeof cb === "function") {
+      try {
+        cb();
+      } catch {}
+    }
+    scheduleWakeResume(900);
+  }
+
+  function scheduleWakeResume(delayMs = 1100) {
+    clearTimeout(wakeRestartTimer);
+    if (!wakeCallback || !getVoicePrefs().wakeModeEnabled) return;
+    wakeRestartTimer = setTimeout(() => {
+      if (!wakeCallback || !getVoicePrefs().wakeModeEnabled) return;
+      if (state === MAXI_STATES.SPEAKING || state === MAXI_STATES.THINKING || activeRecKind === "manual") return;
+      startWake(wakeCallback);
+    }, delayMs);
+  }
+
+  function speak(text, { onStart, onEnd } = {}) {
+    if (!synth || !UtterCtor) {
+      onEnd?.();
+      return false;
+    }
+    const spoken = cleanMathTextForSpeech(text);
+    if (!spoken) {
+      onEnd?.();
+      return false;
+    }
+
+    // Matikan mikrofon sebelum bicara agar tidak pernah menangkap suara sendiri
+    stopActiveRecognition({ keepWakeDesired: true });
+    stopSpeech();
+
+    const seq = ++speechSeq;
+    lastSpokenClean = spoken;
     const chunks = splitIntoSpeechChunks(spoken);
+    const prefs = getVoicePrefs();
+    const style = VOICE_STYLES[prefs.voiceStyle] || VOICE_STYLES.ceria;
     const voice = pickBestIndonesianVoice();
-    const style = VOICE_STYLES[getVoiceStyle()] || VOICE_STYLES.ceria;
+
     let idx = 0;
     let started = false;
+    pendingEndCb = onEnd || null;
+
+    const finish = () => {
+      if (seq !== speechSeq) return;
+      const cb = pendingEndCb;
+      pendingEndCb = null;
+      lastSpokenEndedAt = Date.now();
+      setState(MAXI_STATES.IDLE);
+      cb?.();
+      scheduleWakeResume(1200);
+    };
 
     const speakNext = () => {
-      if (seq !== activeSpeechSeq) return;
+      if (seq !== speechSeq) return;
       if (idx >= chunks.length) {
-        onEnd?.();
+        finish();
         return;
       }
-      const utter = new SpeechSynthesisUtterance(chunks[idx]);
+      const utter = new UtterCtor(chunks[idx]);
       utter.lang = "id-ID";
-      utter.rate = style.rate;
       utter.pitch = style.pitch;
+      utter.rate = Math.min(1.3, Math.max(0.75, prefs.rate * style.rateMultiplier));
       if (voice) utter.voice = voice;
 
       utter.onstart = () => {
-        if (seq !== activeSpeechSeq) return;
+        if (seq !== speechSeq) return;
         if (!started) {
           started = true;
+          setState(MAXI_STATES.SPEAKING);
           onStart?.();
         }
       };
       utter.onend = () => {
-        if (seq !== activeSpeechSeq) return;
+        if (seq !== speechSeq) return;
         idx++;
         speakNext();
       };
       utter.onerror = () => {
-        if (seq !== activeSpeechSeq) return;
-        onEnd?.();
+        finish();
       };
 
-      window.speechSynthesis.speak(utter);
+      try {
+        synth.speak(utter);
+      } catch {
+        finish();
+      }
     };
 
     speakNext();
     return true;
-  } catch {
-    onEnd?.();
-    return false;
   }
+
+  function mapSpeechError(code) {
+    switch (code) {
+      case "not-allowed":
+      case "service-not-allowed":
+        return "Izin mikrofon ditolak. Aktifkan izin mikrofon di browser untuk bertanya secara lisan.";
+      case "no-speech":
+        return "Tidak ada suara terdeteksi. Coba ucapkan pertanyaanmu lebih dekat ke mikrofon.";
+      case "audio-capture":
+        return "Mikrofon tidak ditemukan atau sedang dipakai aplikasi lain.";
+      case "network":
+        return "Koneksi untuk pengenalan suara terputus. Cek internet lalu coba lagi.";
+      case "aborted":
+        return "";
+      default:
+        return "Pengenalan suara berhenti tiba-tiba. Silakan coba lagi.";
+    }
+  }
+
+  function startManualListening({ onInterim, onFinal, onError, onEnd } = {}) {
+    if (!SRCtor) {
+      const msg = "Browser ini belum mendukung input suara (Speech Recognition). Gunakan Chrome atau Edge terbaru.";
+      setState(MAXI_STATES.ERROR, msg);
+      onError?.(msg);
+      return false;
+    }
+    if (manualStarting) return false;
+    if (activeRecKind === "manual") {
+      stopActiveRecognition({ keepWakeDesired: true });
+      return false;
+    }
+
+    manualStarting = true;
+    stopSpeech();
+    stopActiveRecognition({ keepWakeDesired: true });
+
+    try {
+      const rec = new SRCtor();
+      rec.lang = "id-ID";
+      rec.interimResults = true;
+      rec.continuous = false;
+      rec.maxAlternatives = 1;
+
+      activeRec = rec;
+      activeRecKind = "manual";
+      let finalCaptured = "";
+
+      rec.onstart = () => {
+        manualStarting = false;
+        setState(MAXI_STATES.LISTENING);
+      };
+
+      rec.onresult = (event) => {
+        if (activeRec !== rec) return;
+        let interim = "";
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          const t = (event.results[i][0]?.transcript || "").trim();
+          if (event.results[i].isFinal) {
+            finalCaptured = finalCaptured ? `${finalCaptured} ${t}` : t;
+          } else {
+            interim += t;
+          }
+        }
+        if (interim) onInterim?.(interim);
+      };
+
+      rec.onerror = (ev) => {
+        manualStarting = false;
+        const msg = mapSpeechError(ev?.error);
+        if (msg) {
+          setState(MAXI_STATES.ERROR, msg);
+          onError?.(msg);
+        }
+      };
+
+      rec.onend = () => {
+        manualStarting = false;
+        if (activeRec === rec) {
+          activeRec = null;
+          activeRecKind = null;
+        }
+        if (state === MAXI_STATES.LISTENING) {
+          setState(MAXI_STATES.IDLE);
+        }
+        const cleaned = finalCaptured.trim();
+        if (cleaned && !isLikelySelfEcho(cleaned, lastSpokenClean, Date.now() - lastSpokenEndedAt)) {
+          onFinal?.(cleaned);
+        }
+        onEnd?.(cleaned);
+        scheduleWakeResume(900);
+      };
+
+      rec.start();
+      return true;
+    } catch {
+      manualStarting = false;
+      activeRec = null;
+      activeRecKind = null;
+      const msg = "Gagal memulai mikrofon. Silakan coba tekan tombol mikrofon lagi.";
+      setState(MAXI_STATES.ERROR, msg);
+      onError?.(msg);
+      return false;
+    }
+  }
+
+  function startWake(callbacks) {
+    if (!SRCtor || !callbacks) return false;
+    if (activeRecKind === "manual" || state === MAXI_STATES.SPEAKING || state === MAXI_STATES.THINKING) {
+      wakeCallback = callbacks;
+      return false;
+    }
+    if (activeRecKind === "wake") return true;
+
+    wakeCallback = callbacks;
+    try {
+      const rec = new SRCtor();
+      rec.lang = "id-ID";
+      rec.continuous = true;
+      rec.interimResults = true;
+      rec.maxAlternatives = 1;
+
+      activeRec = rec;
+      activeRecKind = "wake";
+
+      rec.onstart = () => {
+        wakeRetryCount = 0;
+      };
+
+      rec.onresult = (event) => {
+        if (activeRec !== rec || state === MAXI_STATES.SPEAKING || state === MAXI_STATES.THINKING) return;
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          const res = event.results[i];
+          const transcript = (res[0]?.transcript || "").trim();
+          if (!transcript) continue;
+          if (isLikelySelfEcho(transcript, lastSpokenClean, Date.now() - lastSpokenEndedAt)) continue;
+
+          if (!res.isFinal) {
+            callbacks.onInterim?.(transcript);
+          } else {
+            // Hanya hasil FINAL yang diteruskan untuk dievaluasi (mencegah pengiriman interim)
+            callbacks.onFinal?.(transcript);
+          }
+        }
+      };
+
+      rec.onerror = (ev) => {
+        const code = ev?.error;
+        if (code === "not-allowed" || code === "service-not-allowed" || code === "audio-capture") {
+          saveVoicePrefs({ wakeModeEnabled: false });
+          stopActiveRecognition({ keepWakeDesired: false });
+          callbacks.onFatalError?.(mapSpeechError(code));
+        }
+      };
+
+      rec.onend = () => {
+        if (activeRec === rec) {
+          activeRec = null;
+          activeRecKind = null;
+        }
+        if (wakeCallback && getVoicePrefs().wakeModeEnabled && wakeRetryCount < 2) {
+          wakeRetryCount++;
+          scheduleWakeResume(600);
+        }
+      };
+
+      rec.start();
+      return true;
+    } catch {
+      activeRec = null;
+      activeRecKind = null;
+      return false;
+    }
+  }
+
+  function stopAll() {
+    stopActiveRecognition({ keepWakeDesired: false });
+    stopSpeech();
+    setState(MAXI_STATES.IDLE);
+  }
+
+  return {
+    getState,
+    setState,
+    subscribe,
+    speak,
+    stopSpeech,
+    startManualListening,
+    startWake,
+    stopActiveRecognition,
+    stopAll,
+    isSelfEcho: (txt) => isLikelySelfEcho(txt, lastSpokenClean, Date.now() - lastSpokenEndedAt),
+  };
 }
 
-export function createVoiceRecognizer({ onStart, onInterim, onResult, onError, onEnd }) {
-  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!SR) return null;
-  const rec = new SR();
-  rec.lang = "id-ID";
-  rec.interimResults = true;
-  rec.maxAlternatives = 1;
-  rec.continuous = false;
+// Singleton global agar Floating Maxi & halaman penuh AI Tutor berbagi 1 sesi audio & mic
+export const maxiVoice = createMaxiVoiceSession();
 
-  rec.onstart = () => onStart?.();
-  rec.onresult = (event) => {
-    let interim = "";
-    let finalText = "";
-    for (let i = event.resultIndex; i < event.results.length; i++) {
-      const t = event.results[i][0].transcript;
-      if (event.results[i].isFinal) finalText += t;
-      else interim += t;
-    }
-    if (interim) onInterim?.(interim);
-    if (finalText) onResult?.(finalText.trim());
-  };
-  rec.onerror = (event) => {
-    const code = event?.error;
-    let msg = "Gagal menangkap suara.";
-    if (code === "not-allowed" || code === "service-not-allowed") {
-      msg = "Izin mikrofon ditolak. Aktifkan izin mikrofon di browser untuk bertanya secara lisan.";
-    } else if (code === "no-speech") {
-      msg = "Tidak ada suara terdeteksi. Coba ucapkan pertanyaanmu lebih dekat ke mikrofon.";
-    }
-    onError?.(msg);
-  };
-  rec.onend = () => onEnd?.();
-  return rec;
+export function stopRobotSpeech() {
+  maxiVoice.stopSpeech();
+}
+
+export function speakRobotText(text, callbacks = {}) {
+  return maxiVoice.speak(text, callbacks);
+}
+
+export function testMaxiVoice(callbacks = {}) {
+  return maxiVoice.speak(
+    "Hai! Ini contoh suara Maxi. Yuk belajar matriks bareng supaya makin paham!",
+    callbacks
+  );
 }

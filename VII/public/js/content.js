@@ -14,7 +14,7 @@ import {
 import { ICONS, getModuleIllustration, getSarrusDiagramSvg, getOrderDiagramSvg } from "./icons.js";
 import { getMaxiSvg, playSound, emitStruggleSignal } from "./fun.js";
 import { renderMath } from "./math-render.js";
-import { getCompletionPercent, getLevelInfo } from "./progress.js";
+import { getCompletionPercent, getLevelInfo, getModuleMastery, getAdaptiveRecommendation } from "./progress.js";
 
 const MAXI_MODULE_TIPS = {
   1: { mood: "happy", text: "Tips Maxi: Ingat urutan ordo selalu Ba-Ko (Baris dulu, baru Kolom)! Coba klik angka di tabel tempat duduk untuk melatih matamu." },
@@ -35,7 +35,8 @@ export function renderHome(container, progress) {
   const lastMod = progress.lastOpenedModule
     ? MODULES.find((m) => m.id === progress.lastOpenedModule)
     : null;
-  const startHref = lastMod ? `#/materi/${lastMod.id}` : "#/materi/1";
+  const rec = getAdaptiveRecommendation(progress);
+  const startHref = lastMod ? `#/materi/${lastMod.id}` : rec.route || "#/materi/1";
   const startLabel = lastMod ? `Lanjutkan Modul ${lastMod.code}` : "Mulai Belajar";
 
   const ringCircumference = 2 * Math.PI * 24; // r=24 -> 150.796
@@ -129,14 +130,14 @@ export function renderHome(container, progress) {
             <span>${pct}%</span>
           </div>
           <div>
-            <h3 style="font-size:1rem;margin:0 0 2px;">Selamat datang kembali!</h3>
+            <h3 style="font-size:1rem;margin:0 0 2px;">${rec.title}</h3>
             <p style="font-size:0.86rem;color:var(--text-secondary);margin:0;">
-              ${completedCount} dari ${MODULES.length} modul selesai.${lastMod ? ` Terakhir membuka <strong>Modul ${lastMod.code}: ${lastMod.shortTitle}</strong>.` : ""}
+              ${rec.reason}
             </p>
           </div>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <a href="${startHref}" class="btn btn-primary btn-sm">Lanjutkan</a>
+          <a href="${rec.route}" class="btn btn-primary btn-sm">${rec.actionLabel}</a>
           <a href="#/progres" class="btn btn-secondary btn-sm">Detail Progres</a>
         </div>
       </section>`
@@ -219,16 +220,13 @@ export function renderHome(container, progress) {
         ${MODULES.map((m) => {
           const isDone = progress.completedModules.includes(m.id);
           const quizScore = progress.quizScores[m.id];
+          const mastery = getModuleMastery(progress, m.id);
           return `
             <article class="module-card" style="--mod-accent:${m.accent};--mod-tint:var(--tint-${m.id});">
               <span class="module-card-ghost" aria-hidden="true">${m.code}</span>
               <div class="module-card-top">
                 <span class="module-num-pill">MODUL ${m.code}</span>
-                ${
-                  isDone
-                    ? `<span class="badge badge-success">${ICONS.check} Selesai</span>`
-                    : `<span class="badge">${m.duration}</span>`
-                }
+                <span class="${mastery.badgeClass} mastery-badge">${mastery.level > 0 ? mastery.label : m.duration}</span>
               </div>
               <h3>${m.title}</h3>
               <p>${m.subtitle}</p>

@@ -1,26 +1,40 @@
 /**
  * MATRIX LEARNING — Frontend AI Tutor & Asisten Robot Digital Lisan ("Maxi")
- * Memanggil endpoint backend /api/ai-tutor (Google Gemini Free Tier / OpenAI).
- * Mendukung tanya lisan (SpeechRecognition) & jawab lisan (speechSynthesis) + animasi robot.
+ * Menggunakan pengelola suara & mikrofon terpusat (`maxiVoice`) dengan state machine
+ * eksplisit, 6 mode interaksi, pengaturan suara perempuan Indonesia, dan navigasi aman.
  * API key tidak pernah disimpan atau dikirim dari frontend.
  */
 
 import { MODULES } from "/data/learning-content.js";
 import { ICONS } from "./icons.js";
 import {
-  getMaxiSvg,
-  getVoiceStyle,
-  cycleVoiceStyle,
+  MAXI_STATES,
   VOICE_STYLES,
-  isVoiceAutoSpeak,
-  setVoiceAutoSpeak,
+  maxiVoice,
+  getMaxiSvg,
+  getVoicePrefs,
+  saveVoicePrefs,
+  cycleVoiceStyle,
+  getIndonesianVoices,
+  getVoiceQualityInfo,
   isSpeechInputSupported,
   isSpeechOutputSupported,
-  speakRobotText,
-  stopRobotSpeech,
-  createVoiceRecognizer,
+  testMaxiVoice,
 } from "./fun.js";
 import { renderMath, renderSafeAiText } from "./math-render.js";
+import { getCompactLearningSummary } from "./progress.js";
+
+export const MAXI_MODES = [
+  { id: "belajar", label: "Belajar Materi", placeholder: "Tanya konsep matriks yang ingin dipelajari pelan-pelan..." },
+  { id: "tanya", label: "Tanya Jawab", placeholder: "Tulis atau ucapkan pertanyaan tentang matriks..." },
+  { id: "petunjuk", label: "Petunjuk Soal", placeholder: "Ceritakan soalnya, Maxi beri petunjuk tanpa bocorkan jawaban..." },
+  { id: "periksa", label: "Periksa Jawaban", placeholder: "Tulis jawaban atau langkahmu agar Maxi periksa..." },
+  { id: "latihan", label: "Latihan Bersama", placeholder: "Sebutkan topik latihan (mis. determinan 2x2) atau kirim jawabanmu..." },
+  { id: "asisten", label: "Asisten Website", placeholder: "Mau cari modul, Matrix Lab, kuis, atau fitur tertentu?" },
+];
+
+const SAFE_NAV_ROUTE_RE = /^#\/(beranda|petunjuk|tujuan|materi\/[1-6]|matrix-lab|flashcard|kuis|evaluasi|progres|ai-tutor)$/;
+const NAV_TAG_RE = /\[NAV:(#\/[a-z0-9/-]+)\|([^\]\n]{1,60})\]/g;
 
 export async function checkTutorStatus() {
   try {
@@ -32,11 +46,25 @@ export async function checkTutorStatus() {
   }
 }
 
-export async function askTutor(message, moduleId = "", history = [], screenContext = "") {
+export async function askTutor(
+  message,
+  moduleId = "",
+  history = [],
+  screenContext = "",
+  mode = "tanya",
+  learningSummary = ""
+) {
   const response = await fetch("/api/ai-tutor", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ message, moduleId, history, screenContext }),
+    body: JSON.stringify({
+      message,
+      moduleId,
+      history,
+      screenContext,
+      mode,
+      learningSummary,
+    }),
   });
 
   const data = await response.json().catch(() => ({}));
@@ -46,23 +74,69 @@ export async function askTutor(message, moduleId = "", history = [], screenConte
   return data.answer;
 }
 
+/**
+ * Merender teks jawaban AI secara aman (tanpa innerHTML mentah)
+ * sekaligus mengubah tag navigasi [NAV:#/rute|Label] yang valid menjadi tombol navigasi.
+ */
+function renderAiMessageContent(targetEl, rawText) {
+  const navActions = [];
+  const cleaned = String(rawText || "").replace(NAV_TAG_RE, (_full, route, label) => {
+    const safeRoute = String(route || "").trim();
+    const safeLabel = String(label || "").trim();
+    if (SAFE_NAV_ROUTE_RE.test(safeRoute) && safeLabel && navActions.length < 3) {
+      navActions.push({ route: safeRoute, label: safeLabel });
+    }
+    return "";
+  }).replace(/\n{3,}/g, "\n\n").trim();
+
+  const textWrap = document.createElement("div");
+  renderSafeAiText(textWrap, cleaned || rawText);
+  targetEl.appendChild(textWrap);
+
+  if (navActions.length) {
+    const navBar = document.createElement("div");
+    navBar.className = "ai-nav-actions";
+    navActions.forEach((item) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "ai-nav-btn";
+      btn.textContent = item.label;
+      btn.addEventListener("click", () => {
+        window.location.hash = item.route;
+      });
+      navBar.appendChild(btn);
+    });
+    targetEl.appendChild(navBar);
+  }
+}
+
 const STARTER_PROMPTS = [
-  "Apa perbedaan matriks datar dan matriks baris?",
-  "Kenapa perkalian dua matriks tidak selalu bisa dilakukan?",
-  "Berikan petunjuk bertahap untuk menghitung determinan 3×3 dengan Metode Sarrus.",
-  "Bagaimana cara mencari invers matriks 2×2 dan memverifikasinya?",
+  { mode: "belajar", text: "Jelaskan perbedaan matriks datar dan matriks baris dengan contoh gampang." },
+  { mode: "tanya", text: "Kenapa perkalian dua matriks tidak selalu bisa dilakukan?" },
+  { mode: "petunjuk", text: "Beri petunjuk bertahap cara menghitung determinan 3×3 pakai Metode Sarrus." },
+  { mode: "latihan", text: "Kasih aku 1 soal latihan determinan matriks 2×2 dong!" },
+  { mode: "asisten", text: "Aku bingung mulai belajar dari mana, bantu arahkan fitur di website ini." },
 ];
+
+let unsubscribeFullPageVoice = null;
 
 /* ==========================================================================
    Halaman Penuh AI Tutor (#/ai-tutor)
    ========================================================================== */
 
-export function renderAiTutorPage(container) {
+export function renderAiTutorPage(container, progress = null) {
+  // Hentikan sesi mic/suara sebelumnya agar halaman penuh & floating tidak bentrok
+  if (unsubscribeFullPageVoice) {
+    unsubscribeFullPageVoice();
+    unsubscribeFullPageVoice = null;
+  }
+  maxiVoice.stopAll();
+
   let isLoading = false;
+  let activeMode = "tanya";
   let lastFailedMessage = null;
   let statusInfo = { configured: null, reason: "Memeriksa status..." };
-  let autoSpeak = isVoiceAutoSpeak();
-  let activeRecognizer = null;
+  let prefs = getVoicePrefs();
   const chatHistory = [];
 
   container.innerHTML = `
@@ -70,11 +144,11 @@ export function renderAiTutorPage(container) {
       <div class="banner-grid">
         <div>
           <div class="banner-meta">
-            <span class="badge badge-blue">Robot Asisten Lisan &amp; Teks</span>
+            <span class="badge badge-blue">Guru Virtual &amp; Asisten Website</span>
             <span class="badge" id="tutor-status-badge">Memeriksa koneksi...</span>
           </div>
-          <h2>AI Tutor — Ngobrol dengan Maxi</h2>
-          <p>Kamu bisa mengetik atau menekan tombol <strong>Bicara</strong> untuk bertanya secara lisan. Maxi akan menjawab berdasarkan materi matriks dan membacakannya untukmu!</p>
+          <h2>AI Tutor — Belajar Bareng Maxi</h2>
+          <p>Pilih mode belajar di bawah, lalu ketik atau tekan <strong>Bicara</strong>. Maxi siap menjelaskan materi, memberi petunjuk soal tanpa membocorkan jawaban, memeriksa langkahmu, dan membantu navigasi website.</p>
         </div>
         <div style="display:flex;justify-content:center;" id="tutor-banner-maxi">${getMaxiSvg("happy", 104)}</div>
       </div>
@@ -88,16 +162,54 @@ export function renderAiTutorPage(container) {
     <div class="robot-stage" id="tutor-robot-stage">
       <div id="tutor-stage-avatar">${getMaxiSvg("happy", 64)}</div>
       <div class="robot-stage-status">
-        <div class="robot-stage-title" id="tutor-robot-title">Maxi siap mendengarkan!</div>
-        <div class="robot-stage-sub" id="tutor-robot-sub">Klik tombol Mikrofon untuk bertanya lisan, atau ketik di bawah.</div>
+        <div class="robot-stage-title" id="tutor-robot-title">Maxi siap menemani belajar!</div>
+        <div class="robot-stage-sub" id="tutor-robot-sub">Pilih mode, lalu klik Bicara atau ketik pertanyaanmu di bawah.</div>
       </div>
       <div class="voice-eq" id="tutor-voice-eq" aria-hidden="true">
         <span></span><span></span><span></span><span></span>
       </div>
-      <button type="button" class="voice-toggle-pill ${autoSpeak ? "on" : ""}" id="tutor-voice-toggle" aria-pressed="${autoSpeak}">
-        ${ICONS.volumeOn}<span>Suara: ${autoSpeak ? "Aktif" : "Mati"}</span>
-      </button>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+        <button type="button" class="btn btn-secondary btn-sm" id="tutor-stop-voice-btn" hidden>Hentikan Suara</button>
+        <button type="button" class="voice-toggle-pill ${prefs.autoSpeak ? "on" : ""}" id="tutor-voice-toggle" aria-pressed="${prefs.autoSpeak}">
+          ${ICONS.volumeOn}<span>Suara: ${prefs.autoSpeak ? "Aktif" : "Mati"}</span>
+        </button>
+      </div>
     </div>
+
+    <details class="voice-settings-panel" id="tutor-voice-settings">
+      <summary>Pengaturan Suara Maxi <span class="badge" id="tutor-voice-summary-badge">${VOICE_STYLES[prefs.voiceStyle]?.label || "Ceria"} · ${prefs.rate.toFixed(2)}×</span></summary>
+      <div class="voice-settings-body">
+        <div class="voice-setting-row">
+          <label for="tutor-voice-select">Pilihan Suara Perangkat (Bahasa Indonesia)</label>
+          <select id="tutor-voice-select" class="dim-select"></select>
+          <small id="tutor-voice-note" style="color:var(--text-secondary);"></small>
+        </div>
+        <div class="voice-setting-grid">
+          <div class="voice-setting-row">
+            <label for="tutor-style-select">Gaya Bicara</label>
+            <select id="tutor-style-select" class="dim-select">
+              ${Object.entries(VOICE_STYLES)
+                .map(([k, v]) => `<option value="${k}" ${prefs.voiceStyle === k ? "selected" : ""}>${v.label}</option>`)
+                .join("")}
+            </select>
+          </div>
+          <div class="voice-setting-row">
+            <label for="tutor-rate-range">Kecepatan Bicara (<span id="tutor-rate-val">${prefs.rate.toFixed(2)}×</span>)</label>
+            <input type="range" id="tutor-rate-range" min="0.8" max="1.25" step="0.05" value="${prefs.rate}" />
+          </div>
+        </div>
+        <div class="voice-setting-checks">
+          <label class="voice-check-label">
+            <input type="checkbox" id="tutor-proactive-voice-check" ${prefs.proactiveVoice ? "checked" : ""} />
+            <span>Izinkan suara proaktif Maxi saat muncul notifikasi belajar (default: mati)</span>
+          </label>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
+          <button type="button" class="btn btn-secondary btn-sm" id="tutor-test-voice-btn">${ICONS.volumeOn}<span>Uji Suara</span></button>
+          <button type="button" class="btn btn-secondary btn-sm" id="tutor-settings-stop-btn">Hentikan Suara</button>
+        </div>
+      </div>
+    </details>
 
     <div class="tutor-shell">
       <div class="chat-panel">
@@ -110,15 +222,21 @@ export function renderAiTutorPage(container) {
             </select>
           </div>
           <div style="display:flex;gap:6px;">
-            <button type="button" class="btn btn-secondary btn-sm" id="tutor-stop-voice-btn" hidden>Hentikan Suara</button>
             <button type="button" class="btn btn-secondary btn-sm" id="tutor-clear-btn">Bersihkan</button>
           </div>
+        </div>
+
+        <div class="mode-chip-bar" id="tutor-mode-bar" role="group" aria-label="Mode interaksi Maxi">
+          ${MAXI_MODES.map(
+            (m) =>
+              `<button type="button" class="mode-chip ${m.id === activeMode ? "active" : ""}" data-mode="${m.id}" aria-pressed="${m.id === activeMode}">${m.label}</button>`
+          ).join("")}
         </div>
 
         <div class="chat-messages" id="chat-messages" aria-live="polite">
           <div class="empty-state" id="chat-empty">
             ${ICONS.message}
-            <p style="margin:6px 0 0;font-size:0.88rem;">Belum ada percakapan. Tekan <strong>Bicara</strong> atau ketik pertanyaanmu di bawah!</p>
+            <p style="margin:6px 0 0;font-size:0.88rem;">Belum ada percakapan. Pilih mode di atas, lalu tekan <strong>Bicara</strong> atau ketik pertanyaanmu!</p>
           </div>
         </div>
 
@@ -127,14 +245,16 @@ export function renderAiTutorPage(container) {
             ${ICONS.mic}<span>Bicara</span>
           </button>
           <label for="chat-input" class="sr-only">Tulis pertanyaan untuk AI Tutor</label>
-          <textarea id="chat-input" rows="1" maxlength="4000" placeholder="Tulis atau ucapkan pertanyaan tentang matriks..."></textarea>
+          <textarea id="chat-input" rows="1" maxlength="4000" placeholder="${MAXI_MODES[1].placeholder}"></textarea>
           <button type="submit" class="btn btn-primary" id="chat-send-btn">${ICONS.send}<span>Kirim</span></button>
         </form>
       </div>
 
       <aside class="visual-box">
         <div class="visual-box-title"><span>Contoh Pertanyaan</span></div>
-        ${STARTER_PROMPTS.map((p) => `<button type="button" class="prompt-chip">${p}</button>`).join("")}
+        ${STARTER_PROMPTS.map(
+          (p) => `<button type="button" class="prompt-chip" data-mode="${p.mode}">${p.text}</button>`
+        ).join("")}
         <div style="margin-top:16px;padding-top:12px;border-top:1px solid var(--border);">
           <div style="font-size:0.78rem;font-weight:700;color:var(--text);margin-bottom:6px;">Contekan Rumus Cepat <span class="badge" style="font-size:0.65rem;">Offline · Bukan AI</span></div>
           <details class="reveal-box" style="margin-top:6px;"><summary style="font-size:0.78rem;">Ordo &amp; Indeks</summary><div class="reveal-body" style="font-size:0.8rem;">Ordo $(b \\times k)$ = baris × kolom. Elemen $m_{b,k}$ ada di baris $b$, kolom $k$.</div></details>
@@ -155,6 +275,7 @@ export function renderAiTutorPage(container) {
   const sendBtn = container.querySelector("#chat-send-btn");
   const micBtn = container.querySelector("#tutor-mic-btn");
   const modSelect = container.querySelector("#tutor-module-select");
+  const modeBar = container.querySelector("#tutor-mode-bar");
   const statusBadge = container.querySelector("#tutor-status-badge");
   const configAlert = container.querySelector("#tutor-config-alert");
   const configMsg = container.querySelector("#tutor-config-msg");
@@ -165,8 +286,18 @@ export function renderAiTutorPage(container) {
   const voiceEq = container.querySelector("#tutor-voice-eq");
   const voiceToggle = container.querySelector("#tutor-voice-toggle");
   const stopVoiceBtn = container.querySelector("#tutor-stop-voice-btn");
+  const voiceSelect = container.querySelector("#tutor-voice-select");
+  const voiceNote = container.querySelector("#tutor-voice-note");
+  const styleSelect = container.querySelector("#tutor-style-select");
+  const rateRange = container.querySelector("#tutor-rate-range");
+  const rateVal = container.querySelector("#tutor-rate-val");
+  const summaryBadge = container.querySelector("#tutor-voice-summary-badge");
+  const proactiveCheck = container.querySelector("#tutor-proactive-voice-check");
+  const testVoiceBtn = container.querySelector("#tutor-test-voice-btn");
+  const settingsStopBtn = container.querySelector("#tutor-settings-stop-btn");
 
   function setRobotMood(mood, title, sub) {
+    if (!container.isConnected) return;
     stageAvatar.innerHTML = getMaxiSvg(mood, 64);
     bannerMaxi.innerHTML = getMaxiSvg(mood, 104);
     if (title) robotTitle.textContent = title;
@@ -177,12 +308,101 @@ export function renderAiTutorPage(container) {
     stopVoiceBtn.hidden = mood !== "speaking";
   }
 
+  function populateVoiceList() {
+    if (!container.isConnected) return;
+    prefs = getVoicePrefs();
+    const idVoices = getIndonesianVoices();
+    const quality = getVoiceQualityInfo();
+    voiceSelect.innerHTML = "";
+
+    const autoOpt = document.createElement("option");
+    autoOpt.value = "";
+    autoOpt.textContent = quality.voiceName
+      ? `Otomatis (${quality.voiceName})`
+      : "Otomatis (Default Browser)";
+    voiceSelect.appendChild(autoOpt);
+
+    idVoices.forEach((v) => {
+      const opt = document.createElement("option");
+      opt.value = v.name;
+      opt.textContent = `${v.name} (${v.lang})`;
+      if (prefs.voiceName === v.name) opt.selected = true;
+      voiceSelect.appendChild(opt);
+    });
+
+    voiceNote.textContent = quality.note;
+  }
+
+  function updateSummaryBadge() {
+    prefs = getVoicePrefs();
+    summaryBadge.textContent = `${VOICE_STYLES[prefs.voiceStyle]?.label || "Ceria"} · ${prefs.rate.toFixed(2)}×`;
+  }
+
+  populateVoiceList();
+  if (typeof window !== "undefined" && window.speechSynthesis) {
+    const onVoicesChanged = () => {
+      if (!container.isConnected) {
+        window.speechSynthesis.removeEventListener?.("voiceschanged", onVoicesChanged);
+        return;
+      }
+      populateVoiceList();
+    };
+    window.speechSynthesis.addEventListener?.("voiceschanged", onVoicesChanged);
+  }
+
+  // Sinkronisasi UI dengan state machine `maxiVoice`
+  unsubscribeFullPageVoice = maxiVoice.subscribe((state) => {
+    if (!container.isConnected) {
+      if (unsubscribeFullPageVoice) {
+        unsubscribeFullPageVoice();
+        unsubscribeFullPageVoice = null;
+      }
+      return;
+    }
+    if (state === MAXI_STATES.SPEAKING) {
+      setRobotMood("speaking", "Maxi sedang berbicara...", "Kamu bisa klik Hentikan Suara kapan saja.");
+      micBtn.classList.remove("recording");
+      micBtn.querySelector("span").textContent = "Bicara";
+    } else if (state === MAXI_STATES.LISTENING) {
+      setRobotMood("listening", "Maxi sedang mendengarkan...", "Ucapkan pertanyaanmu dengan jelas (Bahasa Indonesia).");
+      micBtn.classList.add("recording");
+      micBtn.querySelector("span").textContent = "Dengar...";
+    } else if (state === MAXI_STATES.THINKING) {
+      setRobotMood("thinking", "Maxi sedang berpikir...", "Menyusun penjelasan sesuai mode & materi matriks...");
+      micBtn.classList.remove("recording");
+      micBtn.querySelector("span").textContent = "Bicara";
+    } else if (state === MAXI_STATES.ERROR) {
+      setRobotMood("encourage", "Ups, ada kendala sebentar.", "Coba lagi atau ketik pertanyaanmu di bawah.");
+      micBtn.classList.remove("recording");
+      micBtn.querySelector("span").textContent = "Bicara";
+    } else {
+      setRobotMood("happy", "Maxi siap menemani belajar!", "Pilih mode, lalu klik Bicara atau ketik pertanyaanmu di bawah.");
+      micBtn.classList.remove("recording");
+      micBtn.querySelector("span").textContent = "Bicara";
+    }
+  });
+
+  function setActiveMode(nextMode) {
+    const found = MAXI_MODES.find((m) => m.id === nextMode);
+    if (!found) return;
+    activeMode = found.id;
+    modeBar.querySelectorAll(".mode-chip").forEach((btn) => {
+      const isAct = btn.dataset.mode === activeMode;
+      btn.classList.toggle("active", isAct);
+      btn.setAttribute("aria-pressed", String(isAct));
+    });
+    input.placeholder = found.placeholder;
+  }
+
+  modeBar.addEventListener("click", (e) => {
+    const btn = e.target.closest(".mode-chip");
+    if (!btn) return;
+    setActiveMode(btn.dataset.mode);
+  });
+
   function speakReply(text) {
     if (!isSpeechOutputSupported()) return;
-    speakRobotText(text, {
-      onStart: () => setRobotMood("speaking", "Maxi sedang berbicara...", "Mendengarkan penjelasan lisan dari Maxi."),
-      onEnd: () => setRobotMood("happy", "Maxi siap mendengarkan!", "Klik tombol Mikrofon untuk bertanya lisan, atau ketik di bawah."),
-    });
+    maxiVoice.speak(text);
   }
 
   function appendMessage(role, text, showRetry = false) {
@@ -190,9 +410,7 @@ export function renderAiTutorPage(container) {
     const div = document.createElement("div");
     div.className = `chat-msg ${role}`;
     if (role === "assistant") {
-      const textWrap = document.createElement("div");
-      renderSafeAiText(textWrap, text);
-      div.appendChild(textWrap);
+      renderAiMessageContent(div, text);
 
       if (isSpeechOutputSupported() && text && text !== "Sedang menyusun jawaban...") {
         const speakBtn = document.createElement("button");
@@ -223,38 +441,55 @@ export function renderAiTutorPage(container) {
   }
 
   async function submitMessage(text, fromVoice = false) {
-    const trimmed = text.trim();
+    const trimmed = String(text || "").trim();
     if (!trimmed || isLoading) return;
     if (trimmed.length > 4000) {
       appendMessage("error", "Pesan terlalu panjang. Maksimal 4000 karakter.");
       return;
     }
-    stopRobotSpeech();
+
+    maxiVoice.stopSpeech();
+    maxiVoice.stopActiveRecognition({ keepWakeDesired: false });
     isLoading = true;
     sendBtn.disabled = true;
     sendBtn.querySelector("span").textContent = "Mengirim...";
     lastFailedMessage = null;
-    setRobotMood("thinking", "Maxi sedang berpikir...", "Mencocokkan pertanyaan dengan materi matriks...");
+    maxiVoice.setState(MAXI_STATES.THINKING);
 
     appendMessage("user", trimmed);
     input.value = "";
 
+    const selectedMod = MODULES.find((m) => String(m.id) === String(modSelect.value));
+    const pageContext = selectedMod
+      ? `Halaman: AI Tutor Penuh · Fokus: Modul ${selectedMod.code} (${selectedMod.shortTitle})`
+      : "Halaman: AI Tutor Penuh (Semua Modul)";
+    const learningSummary = progress ? getCompactLearningSummary(progress) : "";
+
     const loadingEl = appendMessage("assistant", "Sedang menyusun jawaban...");
     try {
-      const answer = await askTutor(trimmed, modSelect.value, chatHistory);
+      const answer = await askTutor(
+        trimmed,
+        modSelect.value,
+        chatHistory,
+        pageContext,
+        activeMode,
+        learningSummary
+      );
       loadingEl.remove();
       appendMessage("assistant", answer);
       chatHistory.push({ role: "user", text: trimmed }, { role: "assistant", text: answer });
       if (chatHistory.length > 10) chatHistory.splice(0, chatHistory.length - 10);
-      if (autoSpeak || fromVoice) {
+
+      prefs = getVoicePrefs();
+      if (prefs.autoSpeak || fromVoice) {
         speakReply(answer);
       } else {
-        setRobotMood("happy", "Maxi siap mendengarkan!", "Klik tombol Bacakan di pesan jika ingin mendengar suara Maxi.");
+        maxiVoice.setState(MAXI_STATES.IDLE);
       }
     } catch (err) {
       loadingEl.remove();
       lastFailedMessage = trimmed;
-      setRobotMood("encourage", "Ups, ada kendala sebentar.", err.message);
+      maxiVoice.setState(MAXI_STATES.ERROR);
       appendMessage("error", err.message, statusInfo.configured !== false);
     } finally {
       isLoading = false;
@@ -264,62 +499,73 @@ export function renderAiTutorPage(container) {
   }
 
   voiceToggle.addEventListener("click", () => {
-    autoSpeak = !autoSpeak;
-    setVoiceAutoSpeak(autoSpeak);
-    voiceToggle.classList.toggle("on", autoSpeak);
-    voiceToggle.setAttribute("aria-pressed", String(autoSpeak));
-    voiceToggle.querySelector("span").textContent = `Suara: ${autoSpeak ? "Aktif" : "Mati"}`;
-    if (!autoSpeak) {
-      stopRobotSpeech();
-      setRobotMood("happy", "Suara otomatis dimatikan.", "Kamu tetap bisa menekan tombol Bacakan pada pesan tertentu.");
+    prefs = saveVoicePrefs({ autoSpeak: !getVoicePrefs().autoSpeak });
+    voiceToggle.classList.toggle("on", prefs.autoSpeak);
+    voiceToggle.setAttribute("aria-pressed", String(prefs.autoSpeak));
+    voiceToggle.querySelector("span").textContent = `Suara: ${prefs.autoSpeak ? "Aktif" : "Mati"}`;
+    if (!prefs.autoSpeak) {
+      maxiVoice.stopSpeech();
     }
   });
 
-  stopVoiceBtn.addEventListener("click", () => {
-    stopRobotSpeech();
-    setRobotMood("happy", "Maxi siap mendengarkan!", "Klik tombol Mikrofon untuk bertanya lisan, atau ketik di bawah.");
+  stopVoiceBtn.addEventListener("click", () => maxiVoice.stopSpeech());
+  settingsStopBtn.addEventListener("click", () => maxiVoice.stopSpeech());
+
+  voiceSelect.addEventListener("change", () => {
+    saveVoicePrefs({ voiceName: voiceSelect.value });
+    voiceNote.textContent = getVoiceQualityInfo().note;
+  });
+
+  styleSelect.addEventListener("change", () => {
+    saveVoicePrefs({ voiceStyle: styleSelect.value });
+    updateSummaryBadge();
+  });
+
+  rateRange.addEventListener("input", () => {
+    const val = Number(rateRange.value) || 1.0;
+    rateVal.textContent = `${val.toFixed(2)}×`;
+    saveVoicePrefs({ rate: val });
+    updateSummaryBadge();
+  });
+
+  proactiveCheck.addEventListener("change", () => {
+    saveVoicePrefs({ proactiveVoice: proactiveCheck.checked });
+  });
+
+  testVoiceBtn.addEventListener("click", () => {
+    if (!isSpeechOutputSupported()) {
+      appendMessage("error", "Browser ini belum mendukung pembacaan suara (Speech Synthesis).");
+      return;
+    }
+    testMaxiVoice();
   });
 
   micBtn.addEventListener("click", () => {
     if (!isSpeechInputSupported()) {
-      appendMessage("error", "Browser ini belum mendukung input suara (Speech Recognition). Gunakan Chrome atau Edge terbaru, atau ketik pertanyaanmu.");
+      appendMessage(
+        "error",
+        "Browser ini belum mendukung input suara (Speech Recognition). Gunakan Chrome atau Edge terbaru, atau ketik pertanyaanmu."
+      );
       return;
     }
-    if (activeRecognizer) {
-      activeRecognizer.stop();
+    if (maxiVoice.getState() === MAXI_STATES.LISTENING) {
+      maxiVoice.stopActiveRecognition({ keepWakeDesired: false });
       return;
     }
-    stopRobotSpeech();
-    let captured = "";
-    activeRecognizer = createVoiceRecognizer({
-      onStart: () => {
-        micBtn.classList.add("recording");
-        micBtn.querySelector("span").textContent = "Dengar...";
-        setRobotMood("listening", "Maxi sedang mendengarkan...", "Silakan ucapkan pertanyaanmu dengan jelas (Bahasa Indonesia).");
-      },
+
+    maxiVoice.startManualListening({
       onInterim: (txt) => {
+        // Hasil sementara hanya ditampilkan sebagai pratinjau, TIDAK dikirim
         input.value = txt;
       },
-      onResult: (txt) => {
-        captured = txt;
-        input.value = txt;
+      onFinal: (finalText) => {
+        input.value = finalText;
+        submitMessage(finalText, true);
       },
       onError: (msg) => {
         appendMessage("error", msg);
-        setRobotMood("encourage", "Suara belum tertangkap", msg);
-      },
-      onEnd: () => {
-        micBtn.classList.remove("recording");
-        micBtn.querySelector("span").textContent = "Bicara";
-        activeRecognizer = null;
-        if (captured) {
-          submitMessage(captured, true);
-        } else if (!isLoading) {
-          setRobotMood("happy", "Maxi siap mendengarkan!", "Klik tombol Mikrofon untuk bertanya lisan, atau ketik di bawah.");
-        }
       },
     });
-    activeRecognizer?.start();
   });
 
   form.addEventListener("submit", (e) => {
@@ -336,19 +582,20 @@ export function renderAiTutorPage(container) {
 
   container.querySelectorAll(".prompt-chip").forEach((chip) => {
     chip.addEventListener("click", () => {
+      if (chip.dataset.mode) setActiveMode(chip.dataset.mode);
       input.value = chip.textContent;
       input.focus();
     });
   });
 
   container.querySelector("#tutor-clear-btn").addEventListener("click", () => {
-    stopRobotSpeech();
+    maxiVoice.stopAll();
     chatHistory.length = 0;
-    setRobotMood("happy", "Maxi siap mendengarkan!", "Percakapan dibersihkan. Yuk tanya lagi!");
-    msgList.innerHTML = `<div class="empty-state" id="chat-empty">${ICONS.message}<p style="margin:6px 0 0;font-size:0.88rem;">Percakapan dibersihkan. Tekan <strong>Bicara</strong> atau ajukan pertanyaan baru.</p></div>`;
+    msgList.innerHTML = `<div class="empty-state" id="chat-empty">${ICONS.message}<p style="margin:6px 0 0;font-size:0.88rem;">Percakapan dibersihkan. Pilih mode lalu tekan <strong>Bicara</strong> atau ajukan pertanyaan baru.</p></div>`;
   });
 
   checkTutorStatus().then((st) => {
+    if (!container.isConnected) return;
     statusInfo = st;
     if (st.configured) {
       const provLabel = st.provider === "gemini" ? "Google Gemini" : "OpenAI";
@@ -366,19 +613,29 @@ export function renderAiTutorPage(container) {
 }
 
 /* ==========================================================================
-   Floating Robot Companion ("Maxi") — Berdiri bebas, bergerak otomatis,
-   & mendukung panggil nama ("Hai Maxi") di halaman mana pun
+   Floating Robot Companion ("Maxi") — Bersih, bisa diseret, terintegrasi
+   dengan `maxiVoice` singleton tanpa loop suara atau konflik mikrofon.
    ========================================================================== */
 
-export function initFloatingTutor() {
+export function initFloatingTutor(getProgress = null) {
   if (document.getElementById("floating-ai-wrap")) return { syncRoute() {} };
 
-  let autoSpeak = isVoiceAutoSpeak();
-  let activeRecognizer = null;
-  let wakeActive = false;
-  let wakeRecognizer = null;
+  let prefs = getVoicePrefs();
+  let activeMode = "tanya";
+  let currentRoute = "beranda";
+  let isLoading = false;
+  let statusChecked = false;
+  let isConfigured = false;
+  let currentModuleId = "";
+  let currentPageLabel = "Beranda";
+  let currentMood = "happy";
+  let bubbleTimer = null;
+  let lastStruggleAt = 0;
+  let convoActiveUntil = 0;
   let wakeAwaitQuestion = false;
-  let lastWakeTriggerAt = 0;
+  let patrolPos = 0;
+  let patrolDir = -1;
+  const floatingHistory = [];
 
   const wrap = document.createElement("div");
   wrap.className = "floating-ai-wrap";
@@ -389,7 +646,7 @@ export function initFloatingTutor() {
         <div class="floating-ai-head-info">
           <div id="floating-maxi-avatar">${getMaxiSvg("happy", 40)}</div>
           <div>
-            <div class="floating-ai-title">Robot Maxi</div>
+            <div class="floating-ai-title">Maxi · Tutor Matriks</div>
             <div class="floating-ai-sub" id="floating-ai-sub">Memeriksa koneksi...</div>
           </div>
         </div>
@@ -397,11 +654,14 @@ export function initFloatingTutor() {
           <button type="button" class="icon-btn" id="floating-point-btn" aria-label="Tunjuk bagian layar agar Maxi melihatnya" aria-pressed="false" title="Tunjuk bagian layar">
             ${ICONS.target}
           </button>
-          <button type="button" class="icon-btn" id="floating-style-btn" aria-label="Ganti gaya suara Maxi" title="Ganti gaya suara (Ceria / Hangat / Santai)" style="width:auto;padding:0 7px;font-size:0.68rem;font-weight:700;">
-            ${VOICE_STYLES[getVoiceStyle()]?.label || "Ceria"}
+          <button type="button" class="icon-btn" id="floating-wake-btn" aria-label="Toggle mode panggil nama Maxi" aria-pressed="${prefs.wakeModeEnabled}" title="Mode Panggil 'Maxi' (default mati)" style="width:auto;padding:0 6px;font-size:0.66rem;font-weight:700;">
+            ${prefs.wakeModeEnabled ? "Panggil: On" : "Panggil: Off"}
           </button>
-          <button type="button" class="icon-btn" id="floating-voice-toggle" aria-label="Toggle suara robot" aria-pressed="${autoSpeak}" title="Suara lisan otomatis">
-            ${autoSpeak ? ICONS.volumeOn : ICONS.volumeOff}
+          <button type="button" class="icon-btn" id="floating-style-btn" aria-label="Ganti gaya suara Maxi" title="Ganti gaya suara (Ceria / Hangat / Santai)" style="width:auto;padding:0 7px;font-size:0.68rem;font-weight:700;">
+            ${VOICE_STYLES[prefs.voiceStyle]?.label || "Ceria"}
+          </button>
+          <button type="button" class="icon-btn" id="floating-voice-toggle" aria-label="Toggle suara robot" aria-pressed="${prefs.autoSpeak}" title="Suara lisan otomatis">
+            ${prefs.autoSpeak ? ICONS.volumeOn : ICONS.volumeOff}
           </button>
           <button type="button" class="icon-btn" id="floating-ai-clear" aria-label="Bersihkan obrolan" title="Bersihkan">
             ${ICONS.refresh}
@@ -416,6 +676,13 @@ export function initFloatingTutor() {
         <strong>AI Tutor belum dikonfigurasi.</strong> Pengelola perlu mengisi <code>GEMINI_API_KEY</code> di file <code>.env</code> server (Google AI Studio Free Tier). Tidak ada jawaban palsu.
       </div>
 
+      <div class="mode-chip-bar compact" id="floating-mode-bar" role="group" aria-label="Mode interaksi Maxi">
+        ${MAXI_MODES.map(
+          (m) =>
+            `<button type="button" class="mode-chip ${m.id === activeMode ? "active" : ""}" data-mode="${m.id}" aria-pressed="${m.id === activeMode}">${m.label}</button>`
+        ).join("")}
+      </div>
+
       <div class="floating-screen-bar" id="floating-screen-bar" hidden>
         <span class="floating-screen-text" id="floating-screen-text"></span>
         <button type="button" class="floating-screen-clear" id="floating-screen-clear" aria-label="Hapus sorotan layar">×</button>
@@ -423,14 +690,15 @@ export function initFloatingTutor() {
 
       <div class="floating-ai-messages" id="floating-ai-messages" aria-live="polite">
         <div class="chat-msg assistant" id="floating-ai-welcome">
-          Hai! Klik tombol target di atas untuk <strong>menunjuk soal/rumus di layar</strong>, atau langsung tanya lewat suara maupun teks!
+          Klik ikon target di atas untuk <strong>menunjuk soal/rumus di layar</strong>, pilih mode belajar, atau langsung tanya lewat suara maupun teks!
         </div>
       </div>
 
       <div class="floating-ai-quick" id="floating-ai-quick">
-        <button type="button" class="floating-quick-chip" data-q="Jelaskan materi di halaman ini dengan bahasa sederhana.">Jelaskan halaman ini</button>
-        <button type="button" class="floating-quick-chip" data-q="Kasih contoh singkat soal matriks yang mudah dipahami.">Contoh soal singkat</button>
-        <button type="button" class="floating-quick-chip" data-q="Beri petunjuk bertahap cara mengerjakannya tanpa langsung membocorkan jawaban.">Petunjuk bertahap</button>
+        <button type="button" class="floating-quick-chip" data-mode="belajar" data-q="Jelaskan materi di halaman ini dengan bahasa sederhana.">Jelaskan halaman ini</button>
+        <button type="button" class="floating-quick-chip" data-mode="petunjuk" data-q="Beri petunjuk bertahap cara mengerjakannya tanpa membocorkan jawaban.">Petunjuk bertahap</button>
+        <button type="button" class="floating-quick-chip" data-mode="asisten" data-q="Rekomendasikan langkah belajarku selanjutnya di website ini.">Langkah selanjutnya</button>
+        <button type="button" class="floating-quick-chip" id="floating-stop-speech-chip" hidden>Hentikan Suara</button>
       </div>
 
       <form class="floating-ai-form" id="floating-ai-form">
@@ -460,12 +728,15 @@ export function initFloatingTutor() {
   const closeBtn = wrap.querySelector("#floating-ai-close");
   const clearBtn = wrap.querySelector("#floating-ai-clear");
   const pointBtn = wrap.querySelector("#floating-point-btn");
+  const wakeBtn = wrap.querySelector("#floating-wake-btn");
   const styleBtn = wrap.querySelector("#floating-style-btn");
+  const modeBar = wrap.querySelector("#floating-mode-bar");
   const screenBar = wrap.querySelector("#floating-screen-bar");
   const screenTextEl = wrap.querySelector("#floating-screen-text");
   const screenClearBtn = wrap.querySelector("#floating-screen-clear");
   const voiceBtn = wrap.querySelector("#floating-voice-toggle");
   const micBtn = wrap.querySelector("#floating-mic-btn");
+  const stopSpeechChip = wrap.querySelector("#floating-stop-speech-chip");
   const notice = wrap.querySelector("#floating-ai-notice");
   const subEl = wrap.querySelector("#floating-ai-sub");
   const avatarEl = wrap.querySelector("#floating-maxi-avatar");
@@ -474,21 +745,6 @@ export function initFloatingTutor() {
   const form = wrap.querySelector("#floating-ai-form");
   const input = wrap.querySelector("#floating-ai-input");
   const sendBtn = wrap.querySelector("#floating-ai-send");
-
-  let isLoading = false;
-  let isMaxiSpeaking = false;
-  let convoActiveUntil = 0;
-  let statusChecked = false;
-  let isConfigured = false;
-  let currentModuleId = "";
-  let currentPageLabel = "Beranda";
-  let currentMood = "happy";
-  let bubbleTimer = null;
-  let userHasInteracted = false;
-  let lastStruggleAt = 0;
-  let patrolPos = 0;
-  let patrolDir = -1;
-  const floatingHistory = [];
 
   // Mode "Tunjuk di Layar" agar Maxi bisa melihat soal/rumus/teks yang ditunjuk pengguna
   let isPointingMode = false;
@@ -502,14 +758,12 @@ export function initFloatingTutor() {
   function extractReadableElementText(el) {
     if (!el) return "";
     const clone = el.cloneNode(true);
-    // Ganti elemen KaTeX dengan sumber LaTeX aslinya agar Maxi membaca rumus dengan akurat
     clone.querySelectorAll(".katex").forEach((k) => {
       const ann = k.querySelector('annotation[encoding="application/x-tex"]');
       if (ann && ann.textContent) {
         k.replaceWith(document.createTextNode(` $${ann.textContent.trim()}$ `));
       }
     });
-    // Jangan ikutkan kunci pembahasan yang masih tersembunyi (<details> tertutup)
     clone.querySelectorAll("details:not([open])").forEach((d) => d.remove());
     return (clone.textContent || "").replace(/\s+/g, " ").trim().slice(0, 1000);
   }
@@ -533,6 +787,7 @@ export function initFloatingTutor() {
     pointedScreenContext = isQuizOrEval
       ? `[SOAL KUIS/LATIHAN YANG DITUNJUK — BIMBING BERTAHAP, JANGAN BOCORKAN JAWABAN AKHIR]\n${raw}`
       : raw;
+    if (isQuizOrEval) setActiveMode("petunjuk");
     const preview = raw.length > 72 ? `${raw.slice(0, 72)}...` : raw;
     screenTextEl.textContent = `Maxi melihat: "${preview}"`;
     screenBar.hidden = false;
@@ -585,9 +840,8 @@ export function initFloatingTutor() {
     true
   );
 
-  // Deteksi otomatis teks yang diblok/disorot pengguna di halaman
   document.addEventListener("mouseup", () => {
-    if (isPointingMode) return;
+    if (isPointingMode || wrap.hidden) return;
     const sel = window.getSelection?.();
     const txt = sel ? sel.toString().trim() : "";
     if (txt.length >= 6 && txt.length <= 600 && !wrap.contains(sel.anchorNode)) {
@@ -617,9 +871,9 @@ export function initFloatingTutor() {
 
   screenClearBtn.addEventListener("click", clearPointedTarget);
 
-  // Posisi bebas (drag & drop) tersimpan lokal
+  // Drag & drop posisi bebas
   const POS_KEY = "matrix_learning_maxi_pos";
-  let customPos = null; // { left, top }
+  let customPos = null;
 
   function applyCustomPos(pos) {
     if (!pos) return;
@@ -639,15 +893,12 @@ export function initFloatingTutor() {
     if (savedPos && Number.isFinite(savedPos.left) && Number.isFinite(savedPos.top)) {
       applyCustomPos(savedPos);
     }
-  } catch {
-    // Abaikan posisi rusak
-  }
+  } catch {}
 
   window.addEventListener("resize", () => {
     if (customPos) applyCustomPos(customPos);
   });
 
-  // Pointer drag & drop (kiri, kanan, atas, bawah) + deteksi klik
   let dragState = null;
   let justDragged = false;
 
@@ -701,15 +952,9 @@ export function initFloatingTutor() {
   toggleBtn.addEventListener("pointerup", finishDrag);
   toggleBtn.addEventListener("pointercancel", finishDrag);
 
-  // Aktifkan interaksi suara & mode panggil "Maxi" otomatis pada interaksi pertama
-  const onFirstInteract = () => {
-    userHasInteracted = true;
-    if (!wakeActive && isSpeechInputSupported()) {
-      startWakeMode({ silent: true });
-    }
-  };
-  document.addEventListener("pointerdown", onFirstInteract, { once: true });
-  document.addEventListener("keydown", onFirstInteract, { once: true });
+  function defaultSub() {
+    return isConfigured ? `Siap menemani · ${currentPageLabel}` : "Belum dikonfigurasi";
+  }
 
   function showBubble(text, ms = 4200, helpTopic = "") {
     if (!bubbleEl) return;
@@ -726,6 +971,7 @@ export function initFloatingTutor() {
       helpBtn.textContent = "Minta Bantuan Maxi";
       helpBtn.addEventListener("click", () => {
         openPanel();
+        setActiveMode("belajar");
         send(`Aku agak kesulitan di bagian ${helpTopic}. Bisa bantu jelaskan pelan-pelan?`, false);
       });
       bubbleEl.appendChild(br);
@@ -736,7 +982,7 @@ export function initFloatingTutor() {
     clearTimeout(bubbleTimer);
     if (ms > 0) {
       bubbleTimer = setTimeout(() => {
-        if (!wakeActive && currentMood === "happy") bubbleEl.hidden = true;
+        if (currentMood === "happy") bubbleEl.hidden = true;
       }, ms);
     }
   }
@@ -750,11 +996,56 @@ export function initFloatingTutor() {
     if (subText) subEl.textContent = subText;
   }
 
-  function defaultSub() {
-    return isConfigured ? `Siap menemani · ${currentPageLabel}` : "Belum dikonfigurasi";
+  function setActiveMode(nextMode) {
+    const found = MAXI_MODES.find((m) => m.id === nextMode);
+    if (!found) return;
+    activeMode = found.id;
+    modeBar.querySelectorAll(".mode-chip").forEach((btn) => {
+      const isAct = btn.dataset.mode === activeMode;
+      btn.classList.toggle("active", isAct);
+      btn.setAttribute("aria-pressed", String(isAct));
+    });
+    input.placeholder = found.placeholder;
   }
 
-  // Berjalan otomatis bolak-balik saat Maxi santai & panel tertutup (tanpa mengganggu saat sedang diseret)
+  modeBar.addEventListener("click", (e) => {
+    const btn = e.target.closest(".mode-chip");
+    if (!btn) return;
+    setActiveMode(btn.dataset.mode);
+  });
+
+  function syncVoiceButtons() {
+    prefs = getVoicePrefs();
+    voiceBtn.setAttribute("aria-pressed", String(prefs.autoSpeak));
+    voiceBtn.innerHTML = prefs.autoSpeak ? ICONS.volumeOn : ICONS.volumeOff;
+    styleBtn.textContent = VOICE_STYLES[prefs.voiceStyle]?.label || "Ceria";
+    wakeBtn.setAttribute("aria-pressed", String(prefs.wakeModeEnabled));
+    wakeBtn.textContent = prefs.wakeModeEnabled ? "Panggil: On" : "Panggil: Off";
+  }
+
+  // Sinkronisasi state machine `maxiVoice` untuk Floating Maxi
+  maxiVoice.subscribe((state) => {
+    if (wrap.hidden) return;
+    stopSpeechChip.hidden = state !== MAXI_STATES.SPEAKING;
+    if (state === MAXI_STATES.SPEAKING) {
+      setMood("speaking", "Maxi sedang berbicara...");
+      micBtn.classList.remove("recording");
+    } else if (state === MAXI_STATES.LISTENING) {
+      setMood("listening", "Maxi sedang mendengarkan...");
+      micBtn.classList.add("recording");
+    } else if (state === MAXI_STATES.THINKING) {
+      setMood("thinking", "Maxi sedang berpikir...");
+      micBtn.classList.remove("recording");
+    } else if (state === MAXI_STATES.ERROR) {
+      setMood("encourage", defaultSub());
+      micBtn.classList.remove("recording");
+    } else {
+      setMood("happy", defaultSub());
+      micBtn.classList.remove("recording");
+    }
+  });
+
+  // Patroli jalan santai saat panel tertutup & idle
   setInterval(() => {
     const canWalk =
       !wrap.hidden &&
@@ -762,7 +1053,7 @@ export function initFloatingTutor() {
       !isLoading &&
       !dragState &&
       currentMood === "happy" &&
-      !wakeAwaitQuestion &&
+      maxiVoice.getState() === MAXI_STATES.IDLE &&
       window.innerWidth > 540;
     if (!canWalk) {
       if (!dragState && dock.style.transform && dock.style.transform !== "translateX(0px)") {
@@ -771,7 +1062,6 @@ export function initFloatingTutor() {
       return;
     }
 
-    // Mulai berjalan ke posisi baru di sekitar tempat Maxi berada
     const step = patrolDir * 48;
     patrolPos = Math.max(-96, Math.min(0, patrolPos + step));
     if (patrolPos <= -96) patrolDir = 1;
@@ -780,69 +1070,61 @@ export function initFloatingTutor() {
     btnAvatarEl.innerHTML = getMaxiSvg("walk", 84);
     dock.style.transform = `translateX(${patrolPos}px)`;
 
-    // Selesai berjalan -> kembali berdiri, kedip atau melambai halus
     setTimeout(() => {
       if (currentMood === "happy" && !isLoading && panel.hidden && !dragState) {
         const pose = Math.random() > 0.65 ? "wave" : "happy";
         btnAvatarEl.innerHTML = getMaxiSvg(pose, 84);
         if (pose === "wave") {
           setTimeout(() => {
-            if (currentMood === "happy" && !isLoading && !dragState) btnAvatarEl.innerHTML = getMaxiSvg("happy", 84);
+            if (currentMood === "happy" && !isLoading && !dragState) {
+              btnAvatarEl.innerHTML = getMaxiSvg("happy", 84);
+            }
           }, 1800);
         }
       }
     }, 2400);
   }, 5500);
 
-  // Maxi berbicara sendiri secara proaktif setiap ~22 detik untuk menanyakan kabar belajar
+  // Notifikasi proaktif VISUAL saja secara default (TIDAK berbicara sendiri tanpa izin eksplisit!)
   const proactiveLines = [
-    "Lagi pelajari matriks nih! Ada yang bikin bingung?",
-    "Kalau butuh petunjuk soal, langsung ngomong aja ya, aku dengerin!",
-    "Semangat! Ngobrol aja kapan saja kalau mau diskusi.",
+    "Lagi pelajari matriks nih! Klik aku kalau ada yang bikin bingung.",
+    "Butuh petunjuk soal tanpa bocoran jawaban? Aku siap bantu!",
+    "Semangat belajar! Mau latihan bareng atau cek jawaban?",
   ];
   let proIdx = 0;
   setInterval(() => {
-    if (wrap.hidden || !panel.hidden || isLoading || isMaxiSpeaking || currentMood !== "happy") return;
+    if (
+      wrap.hidden ||
+      !panel.hidden ||
+      isLoading ||
+      maxiVoice.getState() !== MAXI_STATES.IDLE ||
+      currentMood !== "happy"
+    ) {
+      return;
+    }
     const line = proactiveLines[proIdx % proactiveLines.length];
     proIdx++;
     showBubble(line, 4800);
-    if (autoSpeak && userHasInteracted && isSpeechOutputSupported() && !window.speechSynthesis.speaking) {
-      speakRobotText(line, {
-        onStart: () => {
-          isMaxiSpeaking = true;
-          setMood("speaking", defaultSub());
-        },
-        onEnd: () => {
-          setTimeout(() => { isMaxiSpeaking = false; }, 450);
-          setMood("happy", defaultSub());
-        },
-      });
+    // Suara proaktif HANYA jika pengguna mengaktifkannya secara eksplisit di Pengaturan Suara
+    if (getVoicePrefs().proactiveVoice && isSpeechOutputSupported()) {
+      maxiVoice.speak(line);
     }
-  }, 22000);
+  }, 35000);
 
-  // Deteksi otomatis saat siswa mengalami kesulitan (salah checkpoint / error lab / skor kuis < 60%)
+  // Deteksi otomatis saat siswa mengalami kesulitan (visual bubble + tombol bantuan)
   window.addEventListener("maxi:struggle", (ev) => {
     if (wrap.hidden || isLoading) return;
     const now = Date.now();
-    if (now - lastStruggleAt < 8000) return;
+    if (now - lastStruggleAt < 10000) return;
     lastStruggleAt = now;
 
     const topic = ev.detail?.topic || currentPageLabel;
-    const promptMsg = "Eh, kelihatannya ada yang bikin bingung! Mau aku bantu jelasin?";
+    const promptMsg = "Kelihatannya ada bagian yang tricky! Mau aku bantu jelasin pelan-pelan?";
     setMood("encourage", defaultSub());
     dock.style.transform = "translateX(0px)";
     showBubble(promptMsg, 8000, topic);
-    if (autoSpeak && userHasInteracted && isSpeechOutputSupported()) {
-      speakRobotText(promptMsg, {
-        onStart: () => {
-          isMaxiSpeaking = true;
-          setMood("speaking", defaultSub());
-        },
-        onEnd: () => {
-          setTimeout(() => { isMaxiSpeaking = false; }, 450);
-          setMood("happy", defaultSub());
-        },
-      });
+    if (getVoicePrefs().proactiveVoice && isSpeechOutputSupported()) {
+      maxiVoice.speak(promptMsg);
     } else {
       setTimeout(() => {
         if (currentMood === "encourage" && !isLoading) setMood("happy", defaultSub());
@@ -850,41 +1132,22 @@ export function initFloatingTutor() {
     }
   });
 
-  // Sembunyikan bubble awal setelah 5 detik agar tidak mengganggu
+  // Sembunyikan bubble awal "Hi aku Maxi" setelah 5 detik agar rapi
   bubbleTimer = setTimeout(() => {
     if (currentMood === "happy") bubbleEl.hidden = true;
   }, 5000);
-
-  function speak(text) {
-    if (!isSpeechOutputSupported()) return;
-    speakRobotText(text, {
-      onStart: () => {
-        isMaxiSpeaking = true;
-        setMood("speaking", "Maxi sedang berbicara...");
-        showBubble("Sedang menjawab...", 0);
-      },
-      onEnd: () => {
-        setTimeout(() => { isMaxiSpeaking = false; }, 450);
-        convoActiveUntil = Date.now() + 60000;
-        setMood("happy", defaultSub());
-        bubbleEl.hidden = true;
-      },
-    });
-  }
 
   function appendMsg(role, text) {
     const div = document.createElement("div");
     div.className = `chat-msg ${role}`;
     if (role === "assistant") {
-      const span = document.createElement("div");
-      renderSafeAiText(span, text);
-      div.appendChild(span);
+      renderAiMessageContent(div, text);
       if (isSpeechOutputSupported() && text && text !== "Maxi sedang berpikir...") {
         const b = document.createElement("button");
         b.type = "button";
         b.className = "msg-speak-btn";
         b.innerHTML = `${ICONS.volumeOn}<span>Bacakan</span>`;
-        b.addEventListener("click", () => speak(text));
+        b.addEventListener("click", () => maxiVoice.speak(text));
         div.appendChild(b);
       }
     } else {
@@ -909,6 +1172,7 @@ export function initFloatingTutor() {
     dock.style.transform = "translateX(0px)";
     panel.hidden = false;
     toggleBtn.setAttribute("aria-expanded", "true");
+    syncVoiceButtons();
     refreshStatus();
     setTimeout(() => input.focus(), 40);
   }
@@ -916,96 +1180,174 @@ export function initFloatingTutor() {
   function closePanel() {
     panel.hidden = true;
     toggleBtn.setAttribute("aria-expanded", "false");
-    // Jangan hentikan suara Maxi saat kolom chat ditutup agar tetap bisa ngobrol lisan!
-    if (!isMaxiSpeaking && !isLoading) {
-      setMood("happy", defaultSub());
+    // Jika sedang mendengarkan manual, hentikan agar tidak diam-diam menyalakan mikrofon
+    if (maxiVoice.getState() === MAXI_STATES.LISTENING) {
+      maxiVoice.stopActiveRecognition({ keepWakeDesired: getVoicePrefs().wakeModeEnabled });
+    }
+    if (!getVoicePrefs().wakeModeEnabled) {
+      maxiVoice.stopActiveRecognition({ keepWakeDesired: false });
     }
   }
 
-  const togglePanel = () => {
+  toggleBtn.addEventListener("click", () => {
     if (justDragged) return;
     if (panel.hidden) openPanel();
     else closePanel();
-  };
-
-  toggleBtn.addEventListener("click", togglePanel);
+  });
   closeBtn.addEventListener("click", closePanel);
 
-  styleBtn?.addEventListener("click", () => {
+  // Mode Panggil "Maxi" (Opt-in eksplisit oleh pengguna, default MATI!)
+  function enableWakeListening() {
+    if (!isSpeechInputSupported()) {
+      openPanel();
+      appendMsg("error", "Browser ini belum mendukung pengenalan suara. Gunakan Chrome atau Edge terbaru.");
+      saveVoicePrefs({ wakeModeEnabled: false });
+      syncVoiceButtons();
+      return;
+    }
+    if (currentRoute === "ai-tutor") return;
+
+    maxiVoice.startWake({
+      onInterim: (txt) => {
+        if (!panel.hidden) return;
+        if (/\b(?:maxi|maksi|maxy)\b/i.test(txt)) {
+          showBubble(`"${txt.slice(0, 42)}..."`, 2000);
+        }
+      },
+      onFinal: (transcript) => {
+        if (isLoading || wrap.hidden) return;
+        const wakeMatch = transcript.match(/\b(?:hai\s+|halo\s+|hey\s+|oi\s+)?(?:maxi|maksi|maxy)\b[\s,.:!?]*(.*)$/i);
+        if (wakeMatch) {
+          const rest = (wakeMatch[1] || "").trim();
+          convoActiveUntil = Date.now() + 45000;
+          if (rest.length >= 2) {
+            wakeAwaitQuestion = false;
+            openPanel();
+            send(rest, true);
+          } else {
+            wakeAwaitQuestion = true;
+            showBubble("Iya, ada apa nih? Langsung tanya aja!", 4500);
+            if (getVoicePrefs().autoSpeak && isSpeechOutputSupported()) {
+              maxiVoice.speak("Iya, ada apa nih? Langsung tanya aja!");
+            }
+          }
+          return;
+        }
+        // Hanya tanggap tanpa kata "Maxi" jika benar-benar sedang menunggu lanjutan pertanyaan
+        if (wakeAwaitQuestion && Date.now() < convoActiveUntil && transcript.length >= 3) {
+          wakeAwaitQuestion = false;
+          openPanel();
+          send(transcript, true);
+        }
+      },
+      onFatalError: (msg) => {
+        syncVoiceButtons();
+        openPanel();
+        appendMsg("error", msg);
+      },
+    });
+  }
+
+  wakeBtn.addEventListener("click", () => {
+    const next = !getVoicePrefs().wakeModeEnabled;
+    saveVoicePrefs({ wakeModeEnabled: next });
+    syncVoiceButtons();
+    if (next) {
+      enableWakeListening();
+      showBubble('Mode panggil "Maxi" aktif! Coba panggil "Hai Maxi..."', 4000);
+    } else {
+      wakeAwaitQuestion = false;
+      maxiVoice.stopActiveRecognition({ keepWakeDesired: false });
+      showBubble('Mode panggil "Maxi" dimatikan.', 2500);
+    }
+  });
+
+  styleBtn.addEventListener("click", () => {
     const next = cycleVoiceStyle();
     const label = VOICE_STYLES[next]?.label || next;
-    styleBtn.textContent = label;
-    showBubble(`Gaya suara: ${label}!`, 2400);
-    if (autoSpeak && isSpeechOutputSupported()) {
-      speakRobotText(`Oke, sekarang aku pakai suara ${label} ya!`, {
-        onStart: () => { isMaxiSpeaking = true; setMood("speaking", defaultSub()); },
-        onEnd: () => { setTimeout(() => { isMaxiSpeaking = false; }, 350); setMood("happy", defaultSub()); },
-      });
-    }
+    syncVoiceButtons();
+    const info = getVoiceQualityInfo();
+    showBubble(
+      info.hasNaturalFemale ? `Gaya suara: ${label}!` : `Gaya: ${label} (${info.note})`,
+      4200
+    );
   });
 
   voiceBtn.addEventListener("click", () => {
-    autoSpeak = !autoSpeak;
-    setVoiceAutoSpeak(autoSpeak);
-    voiceBtn.setAttribute("aria-pressed", String(autoSpeak));
-    voiceBtn.innerHTML = autoSpeak ? ICONS.volumeOn : ICONS.volumeOff;
-    if (!autoSpeak) {
-      stopRobotSpeech();
-      setMood(wakeActive ? "listening" : "happy", defaultSub());
-    }
+    const next = !getVoicePrefs().autoSpeak;
+    saveVoicePrefs({ autoSpeak: next });
+    syncVoiceButtons();
+    if (!next) maxiVoice.stopSpeech();
+  });
+
+  stopSpeechChip.addEventListener("click", () => {
+    maxiVoice.stopSpeech();
   });
 
   clearBtn.addEventListener("click", () => {
-    stopRobotSpeech();
+    maxiVoice.stopSpeech();
     floatingHistory.length = 0;
-    setMood(wakeActive ? "listening" : "happy", defaultSub());
-    msgList.innerHTML = `<div class="chat-msg assistant">Obrolan dibersihkan. Yuk tanya lagi secara lisan atau teks!</div>`;
+    msgList.innerHTML = `<div class="chat-msg assistant">Obrolan dibersihkan. Pilih mode lalu tanya lagi secara lisan atau teks!</div>`;
   });
 
   wrap.querySelector("#floating-ai-quick").addEventListener("click", (e) => {
     const chip = e.target.closest(".floating-quick-chip");
-    if (!chip) return;
+    if (!chip || chip.id === "floating-stop-speech-chip") return;
+    if (chip.dataset.mode) setActiveMode(chip.dataset.mode);
     input.value = chip.dataset.q;
     input.focus();
   });
 
   async function send(rawText, fromVoice = false) {
-    const text = rawText.trim();
+    const text = String(rawText || "").trim();
     if (!text || isLoading) return;
     if (text.length > 4000) {
       appendMsg("error", "Pesan terlalu panjang (maksimal 4000 karakter).");
       return;
     }
-    stopRobotSpeech();
+
+    maxiVoice.stopSpeech();
+    maxiVoice.stopActiveRecognition({ keepWakeDesired: getVoicePrefs().wakeModeEnabled });
     isLoading = true;
     sendBtn.disabled = true;
-    setMood("thinking", "Maxi sedang berpikir...");
-    showBubble("Hmm, sebentar ya...", 0);
+    maxiVoice.setState(MAXI_STATES.THINKING);
+    showBubble("Sebentar ya, lagi dipikirkan...", 0);
     appendMsg("user", text);
     input.value = "";
 
-    const promptWithPage = currentPageLabel
-      ? `[Konteks halaman aktif: ${currentPageLabel}]\n${text}`
-      : text;
+    const combinedScreen = pointedScreenContext
+      ? `Halaman aktif: ${currentPageLabel}\n${pointedScreenContext}`
+      : `Halaman aktif: ${currentPageLabel}`;
+    const progressData = typeof getProgress === "function" ? getProgress() : null;
+    const learningSummary = progressData ? getCompactLearningSummary(progressData) : "";
 
     const loadingEl = appendMsg("assistant", "Maxi sedang berpikir...");
     try {
-      const answer = await askTutor(promptWithPage, currentModuleId, floatingHistory, pointedScreenContext);
+      const answer = await askTutor(
+        text,
+        currentModuleId,
+        floatingHistory,
+        combinedScreen,
+        activeMode,
+        learningSummary
+      );
       loadingEl.remove();
       appendMsg("assistant", answer);
       floatingHistory.push({ role: "user", text }, { role: "assistant", text: answer });
       if (floatingHistory.length > 10) floatingHistory.splice(0, floatingHistory.length - 10);
-      if (autoSpeak || fromVoice) {
-        speak(answer);
+
+      convoActiveUntil = Date.now() + 45000;
+      if (getVoicePrefs().autoSpeak || fromVoice) {
+        bubbleEl.hidden = true;
+        maxiVoice.speak(answer);
       } else {
-        convoActiveUntil = Date.now() + 60000;
-        setMood("happy", defaultSub());
+        maxiVoice.setState(MAXI_STATES.IDLE);
         bubbleEl.hidden = true;
       }
     } catch (err) {
       loadingEl.remove();
-      setMood("encourage", defaultSub());
-      showBubble("Ups, cek konfigurasi dulu ya!", 3500);
+      maxiVoice.setState(MAXI_STATES.ERROR);
+      showBubble("Ups, ada kendala koneksi!", 3500);
       appendMsg("error", err.message);
     } finally {
       isLoading = false;
@@ -1013,157 +1355,32 @@ export function initFloatingTutor() {
     }
   }
 
-  // Mode Panggil Nama ("Hai Maxi" / "Halo Maxi" / "Maxi")
-  function stopWakeMode() {
-    wakeActive = false;
-    wakeAwaitQuestion = false;
-    if (wakeRecognizer) {
-      try { wakeRecognizer.stop(); } catch {}
-      wakeRecognizer = null;
-    }
-    setMood("happy", defaultSub());
-  }
-
-  function startWakeMode({ silent = false } = {}) {
-    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SR || wakeActive) return;
-    wakeActive = true;
-
-    const rec = new SR();
-    rec.lang = "id-ID";
-    rec.continuous = true;
-    rec.interimResults = true;
-    rec.maxAlternatives = 1;
-    wakeRecognizer = rec;
-
-    let interimTimer = null;
-    let pendingInterim = "";
-
-    const dispatchSpoken = (rawTranscript) => {
-      clearTimeout(interimTimer);
-      pendingInterim = "";
-      const transcript = (rawTranscript || "").trim();
-      if (!transcript || isLoading || isMaxiSpeaking) return;
-
-      const wakeMatch = transcript.match(/\b(?:hai\s+|halo\s+|hey\s+|oi\s+)?(?:maxi|maksi|maxy)\b[\s,.:!?]*(.*)$/i);
-      if (wakeMatch) {
-        const rest = (wakeMatch[1] || "").trim();
-        convoActiveUntil = Date.now() + 90000;
-        if (rest.length >= 2) {
-          wakeAwaitQuestion = false;
-          send(rest, true);
-        } else {
-          wakeAwaitQuestion = true;
-          showBubble("Iya, kenapa? Ngobrol yuk!", 4000);
-          if (autoSpeak && isSpeechOutputSupported()) {
-            speakRobotText("Iya, ada apa nih? Yuk ngobrol!", {
-              onStart: () => { isMaxiSpeaking = true; setMood("speaking", defaultSub()); },
-              onEnd: () => { setTimeout(() => { isMaxiSpeaking = false; }, 350); setMood("happy", defaultSub()); },
-            });
-          }
-        }
-        return;
-      }
-
-      const inConversation = wakeAwaitQuestion || !panel.hidden || Date.now() < convoActiveUntil;
-      const looksLikeSentence = transcript.split(/\s+/).length >= 2;
-      if (inConversation || looksLikeSentence) {
-        wakeAwaitQuestion = false;
-        convoActiveUntil = Date.now() + 90000;
-        send(transcript, true);
-      }
-    };
-
-    rec.onresult = (event) => {
-      if (isLoading || isMaxiSpeaking || window.speechSynthesis?.speaking) return;
-      for (let i = event.resultIndex; i < event.results.length; i++) {
-        const res = event.results[i];
-        const transcript = (res[0]?.transcript || "").trim();
-        if (!transcript) continue;
-
-        if (!res.isFinal) {
-          // Feedback visual instan begitu suara mulai masuk!
-          pendingInterim = transcript;
-          setMood("listening", "Maxi mendengarkan...");
-          showBubble(`"${transcript.slice(0, 48)}${transcript.length > 48 ? "..." : ""}"`, 0);
-          clearTimeout(interimTimer);
-          interimTimer = setTimeout(() => {
-            if (pendingInterim.length >= 3) {
-              dispatchSpoken(pendingInterim);
-            }
-          }, 1100);
-        } else {
-          dispatchSpoken(transcript);
-        }
-      }
-    };
-
-    rec.onerror = (ev) => {
-      if (ev?.error === "not-allowed" || ev?.error === "service-not-allowed") {
-        stopWakeMode();
-        if (!silent) {
-          openPanel();
-          appendMsg("error", "Izin mikrofon ditolak. Aktifkan izin mikrofon di browser agar bisa ngobrol langsung dengan Maxi.");
-        }
-      }
-    };
-
-    rec.onend = () => {
-      if (wakeActive && wakeRecognizer === rec) {
-        setTimeout(() => {
-          if (wakeActive && wakeRecognizer === rec) {
-            try { rec.start(); } catch {}
-          }
-        }, 120);
-      }
-    };
-
-    try {
-      rec.start();
-    } catch {
-      stopWakeMode();
-    }
-  }
-
   micBtn.addEventListener("click", () => {
     if (!isSpeechInputSupported()) {
-      appendMsg("error", "Browser ini belum mendukung tanya lisan (Speech Recognition). Gunakan Chrome/Edge terbaru atau ketik pertanyaanmu.");
+      appendMsg(
+        "error",
+        "Browser ini belum mendukung tanya lisan (Speech Recognition). Gunakan Chrome/Edge terbaru atau ketik pertanyaanmu."
+      );
       return;
     }
-    if (activeRecognizer) {
-      activeRecognizer.stop();
+    if (maxiVoice.getState() === MAXI_STATES.LISTENING) {
+      maxiVoice.stopActiveRecognition({ keepWakeDesired: getVoicePrefs().wakeModeEnabled });
       return;
     }
-    stopRobotSpeech();
-    let captured = "";
-    activeRecognizer = createVoiceRecognizer({
-      onStart: () => {
-        micBtn.classList.add("recording");
-        setMood("listening", "Maxi mendengarkan...");
-        showBubble("Silakan bicara...", 0);
-      },
+
+    maxiVoice.startManualListening({
       onInterim: (txt) => {
+        // Hanya pratinjau sementara di kolom input, TIDAK langsung mengirim
         input.value = txt;
       },
-      onResult: (txt) => {
-        captured = txt;
-        input.value = txt;
+      onFinal: (finalText) => {
+        input.value = finalText;
+        send(finalText, true);
       },
       onError: (msg) => {
         appendMsg("error", msg);
-        setMood("encourage", defaultSub());
-      },
-      onEnd: () => {
-        micBtn.classList.remove("recording");
-        activeRecognizer = null;
-        if (captured) {
-          send(captured, true);
-        } else if (!isLoading) {
-          setMood(wakeActive ? "listening" : "happy", defaultSub());
-        }
       },
     });
-    activeRecognizer?.start();
   });
 
   form.addEventListener("submit", (e) => {
@@ -1178,11 +1395,35 @@ export function initFloatingTutor() {
     }
   });
 
+  // Jika pengguna sebelumnya sengaja menyalakan Wake Mode, aktifkan saat bukan di halaman AI Tutor
+  if (prefs.wakeModeEnabled && currentRoute !== "ai-tutor") {
+    enableWakeListening();
+  }
+
   return {
     syncRoute(path, sub) {
+      currentRoute = path || "beranda";
       clearPointedTarget();
       stopPointingMode();
-      wrap.hidden = path === "ai-tutor";
+      syncVoiceButtons();
+
+      const hideFloating = path === "ai-tutor";
+      wrap.hidden = hideFloating;
+
+      if (hideFloating) {
+        panel.hidden = true;
+        toggleBtn.setAttribute("aria-expanded", "false");
+        maxiVoice.stopAll();
+      } else {
+        // Hentikan suara yang sedang berjalan saat pindah halaman agar tidak terus bicara
+        maxiVoice.stopSpeech();
+        if (getVoicePrefs().wakeModeEnabled) {
+          enableWakeListening();
+        } else {
+          maxiVoice.stopActiveRecognition({ keepWakeDesired: false });
+        }
+      }
+
       if (path === "materi") {
         const modNum = Number(sub) || 1;
         currentModuleId = String(modNum);

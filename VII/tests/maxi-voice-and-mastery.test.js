@@ -1,0 +1,259 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+
+import {
+  MAXI_STATES,
+  createMaxiVoiceSession,
+  scoreIndonesianFemaleVoice,
+  pickBestIndonesianVoice,
+  isLikelySelfEcho,
+  cleanMathTextForSpeech,
+} from "../public/js/fun.js";
+
+import {
+  PROGRESS_SCHEMA_VERSION,
+  createDefaultProgress,
+  normalizeProgress,
+  getModuleMastery,
+  getAdaptiveRecommendation,
+  getCompactLearningSummary,
+  createProgressExportPayload,
+  parseImportedProgress,
+} from "../public/js/learning-engine.js";
+
+/* ==========================================================================
+   Mock Web Speech API untuk pengujian sistem suara & mikrofon Maxi
+   ========================================================================== */
+
+function createMockSpeechEnv() {
+  const createdRecognizers = [];
+  const spokenUtterances = [];
+
+  class MockUtterance {
+    constructor(text) {
+      this.text = text;
+      this.lang = "";
+      this.rate = 1;
+      this.pitch = 1;
+      this.voice = null;
+      this.onstart = null;
+      this.onend = null;
+      this.onerror = null;
+    }
+  }
+
+  const synth = {
+    speaking: false,
+    pending: false,
+    cancelledCount: 0,
+    getVoices() {
+      return [
+        { name: "Google Bahasa Indonesia", lang: "id-ID", localService: false },
+        { name: "Microsoft Ardi Online (Natural)", lang: "id-ID", localService: false },
+        { name: "Microsoft Gadis Online (Natural)", lang: "id-ID", localService: false },
+      ];
+    },
+    speak(utt) {
+      spokenUtterances.push(utt);
+      this.speaking = true;
+      utt.onstart?.();
+    },
+    cancel() {
+      // Sengaja TIDAK memicu onend untuk menguji bug macet saat cancel()
+      this.speaking = false;
+      this.pending = false;
+      this.cancelledCount++;
+    },
+  };
+
+  class MockRecognition {
+    constructor() {
+      this.started = false;
+      this.stopped = false;
+      this.aborted = false;
+      this.onstart = null;
+      this.onresult = null;
+      this.onerror = null;
+      this.onend = null;
+      createdRecognizers.push(this);
+    }
+    start() {
+      this.started = true;
+      this.onstart?.();
+    }
+    stop() {
+      this.stopped = true;
+      this.started = false;
+      this.onend?.();
+    }
+    abort() {
+      this.aborted = true;
+      this.started = false;
+    }
+    emitResult(transcript, isFinal) {
+      const resultItem = [{ transcript }];
+      resultItem.isFinal = isFinal;
+      this.onresult?.({
+        resultIndex: 0,
+        results: [resultItem],
+      });
+    }
+  }
+
+  return { synth, MockUtterance, MockRecognition, createdRecognizers, spokenUtterances };
+}
+
+describe("Sistem Suara & State Machine Maxi", () => {
+  it("memprioritaskan suara perempuan natural Indonesia dibanding suara laki-laki/cloud", () => {
+    const voices = [
+      { name: "Google Bahasa Indonesia", lang: "id-ID", localService: false },
+      { name: "Microsoft Ardi Online (Natural)", lang: "id-ID", localService: false },
+      { name: "Microsoft Gadis Online (Natural)", lang: "id-ID", localService: false },
+      { name: "English US Female", lang: "en-US", localService: true },
+    ];
+    const best = pickBestIndonesianVoice(voices);
+    assert.equal(best.name, "Microsoft Gadis Online (Natural)");
+    assert.ok(scoreIndonesianFemaleVoice(voices[2]) > scoreIndonesianFemaleVoice(voices[1]));
+    assert.equal(scoreIndonesianFemaleVoice(voices[3]), -1);
+  });
+
+  it("membersihkan tag [NAV:...] dan notasi matematika untuk pembacaan suara", () => {
+    const raw = "Determinan $2\\times 2$ adalah $ad - bc$. [NAV:#/materi/5|Buka Modul 5]";
+    const clean = cleanMathTextForSpeech(raw);
+    assert.ok(!clean.includes("[NAV:"));
+    assert.ok(!clean.includes("Buka Modul 5"));
+    assert.ok(clean.includes("Determinan"));
+  });
+
+  it("mendeteksi echo suara sendiri dalam jendela waktu pendek dan meloloskan pertanyaan siswa", () => {
+    const recentSpoken = "Determinan matriks dua kali dua dihitung dengan mengalikan diagonal utama lalu dikurangi";
+    assert.equal(isLikelySelfEcho("determinan matriks dua kali dua dihitung", recentSpoken, 2000), true);
+    assert.equal(isLikelySelfEcho("bagaimana cara mencari invers matriks tiga kali tiga", recentSpoken, 2000), false);
+    assert.equal(isLikelySelfEcho("determinan matriks dua kali dua dihitung", recentSpoken, 15000), false);
+  });
+
+  it("mengembalikan state ke IDLE dengan aman saat stopSpeech() dipanggil tanpa callback onend", () => {
+    const env = createMockSpeechEnv();
+    const session = createMaxiVoiceSession({
+      synth: env.synth,
+      UtteranceCtor: env.MockUtterance,
+      RecognitionCtor: env.MockRecognition,
+    });
+
+    session.speak("Halo, ini tes suara Maxi.");
+    assert.equal(session.getState(), MAXI_STATES.SPEAKING);
+
+    session.stopSpeech();
+    assert.equal(session.getState(), MAXI_STATES.IDLE);
+    assert.equal(env.synth.cancelledCount >= 1, true);
+  });
+
+  it("mencegah dua mikrofon aktif bersamaan dan hanya mengirim transkrip FINAL", () => {
+    const env = createMockSpeechEnv();
+    const session = createMaxiVoiceSession({
+      synth: env.synth,
+      UtteranceCtor: env.MockUtterance,
+      RecognitionCtor: env.MockRecognition,
+    });
+
+    // Jalankan wake mode dulu
+    const wakeStarted = session.startWake({ onFinal() {} });
+    assert.equal(wakeStarted, true);
+    const wakeRec = env.createdRecognizers[0];
+    assert.equal(wakeRec.started, true);
+
+    // Lalu pengguna klik mikrofon manual -> wakeRec harus dihentikan!
+    let interimSeen = "";
+    let finalSeen = "";
+    const manualStarted = session.startManualListening({
+      onInterim: (t) => { interimSeen = t; },
+      onFinal: (t) => { finalSeen = t; },
+    });
+    assert.equal(manualStarted, true);
+    assert.equal(wakeRec.aborted || wakeRec.stopped, true);
+    assert.equal(session.getState(), MAXI_STATES.LISTENING);
+
+    const manualRec = env.createdRecognizers[1];
+    // Hasil interim TIDAK boleh memicu onFinal
+    manualRec.emitResult("apa itu matriks", false);
+    assert.equal(interimSeen, "apa itu matriks");
+    assert.equal(finalSeen, "");
+
+    // Hasil final baru memicu onFinal saat selesai
+    manualRec.emitResult("apa itu matriks identitas", true);
+    manualRec.stop();
+    assert.equal(finalSeen, "apa itu matriks identitas");
+    assert.equal(session.getState(), MAXI_STATES.IDLE);
+  });
+});
+
+describe("Learning Engine (Mastery 5 Level, Rekomendasi Adaptif & Schema v3)", () => {
+  it("memigrasikan data progres lama (v1/v2) ke v3 tanpa menghilangkan data", () => {
+    const legacyV2 = {
+      schemaVersion: 2,
+      completedModules: [1, 2],
+      lastOpenedModule: 3,
+      bookmarks: [2],
+      quizScores: { 1: { bestScore: 100, lastScore: 100, attempts: 1, correct: 5, total: 5 } },
+      xp: 350,
+    };
+    const migrated = normalizeProgress(legacyV2);
+    assert.equal(migrated.schemaVersion, PROGRESS_SCHEMA_VERSION);
+    assert.deepEqual(migrated.completedModules, [1, 2]);
+    assert.deepEqual(migrated.visitedModules, [1, 2, 3]);
+    assert.equal(migrated.xp, 350);
+    assert.equal(migrated.quizScores[1].bestScore, 100);
+  });
+
+  it("menghitung 5 level Learning Mastery berdasarkan bukti nyata", () => {
+    const p = createDefaultProgress();
+    // Belum dibuka
+    assert.equal(getModuleMastery(p, 1).label, "Belum Dipelajari");
+
+    // Baru dibuka saja -> Sedang Dipelajari (BUKAN Menguasai)
+    p.visitedModules.push(1);
+    assert.equal(getModuleMastery(p, 1).label, "Sedang Dipelajari");
+
+    // Selesai baca tapi belum kuis -> Mulai Berkembang
+    p.completedModules.push(1);
+    assert.equal(getModuleMastery(p, 1).label, "Mulai Berkembang");
+
+    // Kuis 80% -> Cukup Menguasai
+    p.quizScores[1] = { bestScore: 80, lastScore: 80, attempts: 1, correct: 4, total: 5 };
+    assert.equal(getModuleMastery(p, 1).label, "Cukup Menguasai");
+
+    // Kuis 100% + materi selesai -> Menguasai
+    p.quizScores[1].bestScore = 100;
+    assert.equal(getModuleMastery(p, 1).label, "Menguasai");
+  });
+
+  it("menyarankan prasyarat Determinan saat siswa membuka Invers dengan skor Determinan rendah", () => {
+    const p = createDefaultProgress();
+    p.completedModules = [1, 2, 3, 4, 5];
+    p.lastOpenedModule = 6;
+    p.quizScores[5] = { bestScore: 40, lastScore: 40, attempts: 1, correct: 2, total: 5 };
+
+    const rec = getAdaptiveRecommendation(p);
+    assert.equal(rec.type, "prerequisite");
+    assert.equal(rec.moduleId, 5);
+    assert.ok(rec.route.includes("modul=5"));
+
+    const summary = getCompactLearningSummary(p);
+    assert.ok(summary.includes("5/6"));
+    assert.ok(summary.includes("M5:40%"));
+  });
+
+  it("mengekspor dan mengimpor cadangan progres JSON dengan validasi ketat", () => {
+    const p = createDefaultProgress();
+    p.completedModules = [1, 3];
+    p.xp = 275;
+    const payload = createProgressExportPayload(p);
+    const res = parseImportedProgress(JSON.stringify(payload));
+    assert.equal(res.ok, true);
+    assert.deepEqual(res.progress.completedModules, [1, 3]);
+    assert.equal(res.progress.xp, 275);
+
+    const bad = parseImportedProgress('{"random": true}');
+    assert.equal(bad.ok, false);
+  });
+});
