@@ -118,11 +118,13 @@ describe("Sistem Suara & State Machine Maxi", () => {
   });
 
   it("membersihkan tag [NAV:...] dan notasi matematika untuk pembacaan suara", () => {
-    const raw = "Determinan $2\\times 2$ adalah $ad - bc$. [NAV:#/materi/5|Buka Modul 5]";
+    const raw = "Determinan $2\\times 2$ adalah $ad - bc = 5$. [NAV:#/materi/5|Buka Modul 5]";
     const clean = cleanMathTextForSpeech(raw);
     assert.ok(!clean.includes("[NAV:"));
     assert.ok(!clean.includes("Buka Modul 5"));
-    assert.ok(clean.includes("Determinan"));
+    assert.ok(clean.includes("kali"));
+    assert.ok(clean.includes("dikurangi"));
+    assert.ok(clean.includes("sama dengan"));
   });
 
   it("mendeteksi echo suara sendiri dalam jendela waktu pendek dan meloloskan pertanyaan siswa", () => {

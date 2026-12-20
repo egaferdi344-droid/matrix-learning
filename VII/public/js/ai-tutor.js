@@ -317,8 +317,8 @@ export function renderAiTutorPage(container, progress = null) {
 
     const autoOpt = document.createElement("option");
     autoOpt.value = "";
-    autoOpt.textContent = quality.voiceName
-      ? `Otomatis (${quality.voiceName})`
+    autoOpt.textContent = quality.chosenName
+      ? `Otomatis (${quality.chosenName})`
       : "Otomatis (Default Browser)";
     voiceSelect.appendChild(autoOpt);
 
