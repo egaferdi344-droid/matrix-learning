@@ -33,8 +33,16 @@ app.get("/data/:file", (req, res, next) => {
 // Hindari error log untuk favicon.ico yang tidak ada
 app.get("/favicon.ico", (_req, res) => res.status(204).end());
 
-// File statis frontend (HTML5, CSS3, JS Vanilla)
-app.use(express.static(path.join(__dirname, "public")));
+// File statis frontend (HTML5, CSS3, JS Vanilla) — nonaktifkan cache agresif agar perubahan JS/CSS langsung terbaca
+app.use(
+  express.static(path.join(__dirname, "public"), {
+    setHeaders(res, filePath) {
+      if (/\.(html|js|css)$/i.test(filePath)) {
+        res.setHeader("Cache-Control", "no-cache");
+      }
+    },
+  })
+);
 
 // API Endpoints
 app.get("/api/health", (_req, res) => {

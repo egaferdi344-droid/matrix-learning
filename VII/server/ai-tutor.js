@@ -9,9 +9,9 @@ import OpenAI from "openai";
 import { getRelevantLearningContext } from "../data/ai-context.js";
 
 const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
-const DEFAULT_GEMINI_TTS_MODEL = "gemini-3.8-flash-tts";
+const DEFAULT_GEMINI_TTS_MODEL = "gemini-3.8-flash-lite-tts";
 const AI_REQUEST_TIMEOUT_MS = 25000;
-const TTS_REQUEST_TIMEOUT_MS = 20000;
+const TTS_REQUEST_TIMEOUT_MS = 10000;
 
 export const ALLOWED_GEMINI_VOICES = new Set([
   "Puck",
@@ -136,9 +136,10 @@ function withTimeout(promise, ms) {
 export function getAiTutorConfigStatus() {
   const geminiKey = process.env.GEMINI_API_KEY?.trim() || "";
   const geminiModel = process.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL;
+  const ttsModel = process.env.GEMINI_TTS_MODEL?.trim() || DEFAULT_GEMINI_TTS_MODEL;
 
   if (geminiKey) {
-    return { configured: true, provider: "gemini", model: geminiModel };
+    return { configured: true, provider: "gemini", model: geminiModel, ttsConfigured: true, ttsModel };
   }
 
   const openaiKey = process.env.OPENAI_API_KEY?.trim() || "";
@@ -357,7 +358,7 @@ export function createTtsHandler() {
       const wantStream = req.body?.stream !== false;
 
       const client = getGeminiTtsClient(geminiKey);
-      const basePayload = {
+      const payload = {
         model: ttsModel,
         input: [
           {
@@ -380,11 +381,12 @@ export function createTtsHandler() {
         generation_config: {
           speech_config: [{ voice }],
         },
+        ...(wantStream ? { stream: true } : {}),
       };
 
       if (wantStream) {
         const ttsStream = await withTimeout(
-          client.interactions.create({ ...basePayload, stream: true }),
+          client.interactions.create(payload),
           TTS_REQUEST_TIMEOUT_MS
         );
 
@@ -397,6 +399,7 @@ export function createTtsHandler() {
               res.status(200);
               res.setHeader("Content-Type", "audio/l16;rate=24000;channels=1");
               res.setHeader("Cache-Control", "no-store");
+              res.setHeader("X-Maxi-TTS-Model", ttsModel);
               res.flushHeaders?.();
               headersSent = true;
             }
@@ -412,18 +415,17 @@ export function createTtsHandler() {
       }
 
       const interaction = await withTimeout(
-        client.interactions.create(basePayload),
+        client.interactions.create(payload),
         TTS_REQUEST_TIMEOUT_MS
       );
-
       const audioBase64 = interaction?.output_audio?.data;
       if (!audioBase64) {
         return res.status(502).json({ error: "Model Gemini TTS tidak mengembalikan audio." });
       }
-
       const audioBuffer = Buffer.from(audioBase64, "base64");
       res.setHeader("Content-Type", "audio/wav");
       res.setHeader("Cache-Control", "no-store");
+      res.setHeader("X-Maxi-TTS-Model", ttsModel);
       return res.status(200).send(audioBuffer);
     } catch (error) {
       const code = error?.status || error?.code || "unknown";

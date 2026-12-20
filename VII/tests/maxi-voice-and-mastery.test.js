@@ -219,6 +219,7 @@ describe("Sistem Suara & State Machine Maxi", () => {
 
     session.stopSpeech();
     assert.equal(session.getState(), MAXI_STATES.IDLE);
+    assert.equal(session.isWakeListening(), true);
     saveVoicePrefs({ wakeModeEnabled: false });
   });
 });

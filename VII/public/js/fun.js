@@ -647,11 +647,13 @@ export function createMaxiVoiceSession({
   let activePcmSources = [];
   let lastSpokenClean = "";
   let lastSpokenEndedAt = 0;
+  let lastTtsDebugStatus = { mode: "idle", detail: "" };
 
   // Single recognizer lock: hanya boleh 1 recognizer aktif (manual ATAU wake)
   let activeRec = null;
   let activeRecKind = null; // "manual" | "wake" | null
   let wakeCallback = null;
+  let wakeDesired = false;
   let wakeRetryCount = 0;
   let wakeRestartTimer = null;
   let manualStarting = false;
@@ -681,6 +683,7 @@ export function createMaxiVoiceSession({
     wakeRestartTimer = null;
     if (!keepWakeDesired) {
       wakeCallback = null;
+      wakeDesired = false;
       wakeRetryCount = 0;
     }
     if (activeRec) {
@@ -764,20 +767,29 @@ export function createMaxiVoiceSession({
         cb();
       } catch {}
     }
-    // Pulihkan wake mode hanya jika browser menutupnya (activeRec === null); jika masih terbuka, jangan restart agar tidak bunyi notif mic
-    if (!activeRec && wakeCallback && getVoicePrefs().wakeModeEnabled) {
+    // Pulihkan wake/conversation mode hanya jika browser menutupnya (activeRec === null); jika masih terbuka, jangan restart agar tidak bunyi notif mic
+    if (!activeRec && wakeCallback && (wakeDesired || getVoicePrefs().wakeModeEnabled)) {
       scheduleWakeResume(800);
     }
   }
 
   function scheduleWakeResume(delayMs = 1100) {
     clearTimeout(wakeRestartTimer);
-    if (!wakeCallback || !getVoicePrefs().wakeModeEnabled) return;
+    if (!wakeCallback || (!wakeDesired && !getVoicePrefs().wakeModeEnabled)) return;
     wakeRestartTimer = setTimeout(() => {
-      if (!wakeCallback || !getVoicePrefs().wakeModeEnabled) return;
+      if (!wakeCallback || (!wakeDesired && !getVoicePrefs().wakeModeEnabled)) return;
       if (state === MAXI_STATES.SPEAKING || state === MAXI_STATES.THINKING || activeRecKind === "manual") return;
       startWake(wakeCallback);
     }, delayMs);
+  }
+
+  function unlockAudio() {
+    try {
+      const ctx = getAudioCtx();
+      if (ctx && ctx.state === "suspended") {
+        ctx.resume().catch(() => {});
+      }
+    } catch {}
   }
 
   function speak(text, { onStart, onEnd } = {}) {
@@ -811,8 +823,8 @@ export function createMaxiVoiceSession({
       lastSpokenEndedAt = Date.now();
       setState(MAXI_STATES.IDLE);
       cb?.();
-      // Pulihkan wake mode hanya jika browser sempat menutup recognizer saat audio diputar
-      if (!activeRec && wakeCallback && getVoicePrefs().wakeModeEnabled) {
+      // Pulihkan wake/conversation mode hanya jika browser sempat menutup recognizer saat audio diputar
+      if (!activeRec && wakeCallback && (wakeDesired || getVoicePrefs().wakeModeEnabled)) {
         scheduleWakeResume(800);
       }
     };
@@ -894,11 +906,21 @@ export function createMaxiVoiceSession({
         signal: controller?.signal,
       })
         .then(async (res) => {
-          if (!res.ok) throw new Error(`TTS HTTP ${res.status}`);
+          if (!res.ok) {
+            const errJson = await res.json().catch(() => ({}));
+            throw new Error(errJson.error || `TTS HTTP ${res.status}`);
+          }
           if (seq !== speechSeq) return;
+          lastTtsDebugStatus = {
+            mode: "gemini",
+            detail: res.headers?.get?.("x-maxi-tts-model") || "gemini-3.8-flash-lite-tts",
+          };
 
           const ct = (res.headers?.get?.("content-type") || "").toLowerCase();
           if (ct.includes("audio/l16") && res.body?.getReader && ctx) {
+            if (ctx.state === "suspended") {
+              try { await ctx.resume(); } catch {}
+            }
             const reader = res.body.getReader();
             let leftover = null;
             let streamDone = false;
@@ -1008,8 +1030,11 @@ export function createMaxiVoiceSession({
             });
           }
         })
-        .catch(() => {
+        .catch((err) => {
           if (seq !== speechSeq) return;
+          const msg = err?.message || "Endpoint /api/tts gagal dihubungi";
+          lastTtsDebugStatus = { mode: "browser-fallback", detail: msg };
+          console.warn("[Maxi TTS] Fallback ke suara browser:", msg);
           cleanupAudio();
           if (!startedOnce) speakWithBrowserSynth();
           else finish();
@@ -1129,13 +1154,15 @@ export function createMaxiVoiceSession({
 
   function startWake(callbacks) {
     if (!SRCtor || !callbacks) return false;
+    wakeCallback = callbacks;
+    wakeDesired = true;
     if (activeRecKind === "manual" || state === MAXI_STATES.SPEAKING || state === MAXI_STATES.THINKING) {
-      wakeCallback = callbacks;
       return false;
     }
-    if (activeRecKind === "wake") return true;
-
-    wakeCallback = callbacks;
+    if (activeRecKind === "wake" && activeRec) {
+      setState(MAXI_STATES.IDLE);
+      return true;
+    }
     try {
       const rec = new SRCtor();
       rec.lang = "id-ID";
@@ -1148,6 +1175,7 @@ export function createMaxiVoiceSession({
 
       rec.onstart = () => {
         wakeRetryCount = 0;
+        if (state === MAXI_STATES.IDLE) setState(MAXI_STATES.IDLE);
       };
 
       rec.onresult = (event) => {
@@ -1189,14 +1217,16 @@ export function createMaxiVoiceSession({
         // Pulihkan otomatis hanya jika browser menutup recognizer (bukan dibatalkan pengguna), dan tidak saat Maxi bicara
         if (
           wakeCallback &&
-          getVoicePrefs().wakeModeEnabled &&
+          (wakeDesired || getVoicePrefs().wakeModeEnabled) &&
           activeRecKind !== "manual" &&
           state !== MAXI_STATES.SPEAKING &&
           state !== MAXI_STATES.THINKING &&
-          wakeRetryCount < 5
+          wakeRetryCount < 8
         ) {
           wakeRetryCount++;
-          scheduleWakeResume(700);
+          scheduleWakeResume(650);
+        } else if (state === MAXI_STATES.IDLE) {
+          setState(MAXI_STATES.IDLE);
         }
       };
 
@@ -1223,9 +1253,12 @@ export function createMaxiVoiceSession({
     stopSpeech,
     startManualListening,
     startWake,
+    unlockAudio,
+    isWakeListening: () => Boolean(activeRec && activeRecKind === "wake"),
     stopManualRecognition,
     stopActiveRecognition,
     stopAll,
+    getTtsDebugStatus: () => ({ ...lastTtsDebugStatus }),
     isSelfEcho: (txt) => isLikelySelfEcho(txt, lastSpokenClean, Date.now() - lastSpokenEndedAt),
   };
 }
