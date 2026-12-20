@@ -198,8 +198,9 @@ export function createAiTutorHandler() {
   return async function aiTutorHandler(req, res) {
     let headersSent = false;
     let clientAborted = false;
-    req.on?.("close", () => {
-      clientAborted = true;
+    // Gunakan res.on("close") — bukan req.on("close") yang langsung terpicu setelah body POST selesai dibaca di Node.js 16+
+    res.on?.("close", () => {
+      if (!res.writableEnded) clientAborted = true;
     });
 
     try {
@@ -450,8 +451,9 @@ export function createTtsHandler() {
   return async function ttsHandler(req, res) {
     let clientAborted = false;
     let headersSent = false;
-    req.on?.("close", () => {
-      clientAborted = true;
+    // Gunakan res.on("close") — bukan req.on("close") yang langsung terpicu setelah body POST selesai dibaca di Node.js 16+
+    res.on?.("close", () => {
+      if (!res.writableEnded) clientAborted = true;
     });
 
     try {
@@ -516,8 +518,18 @@ export function createTtsHandler() {
           TTS_REQUEST_TIMEOUT_MS
         );
 
-        for await (const event of ttsStream) {
+        const ttsIterator = ttsStream[Symbol.asyncIterator]();
+        const ttsDeadline = Date.now() + TTS_REQUEST_TIMEOUT_MS;
+        while (true) {
           if (clientAborted) break;
+          const remainingMs = ttsDeadline - Date.now();
+          if (remainingMs <= 0) {
+            const err = new Error("Waktu tunggu audio Gemini TTS habis.");
+            err.code = "TIMEOUT";
+            throw err;
+          }
+          const { value: event, done } = await withTimeout(ttsIterator.next(), remainingMs);
+          if (done || clientAborted) break;
           if (event?.event_type === "step.delta" && event?.delta?.type === "audio" && event?.delta?.data) {
             const audioBuffer = Buffer.from(event.delta.data, "base64");
             if (!audioBuffer.length) continue;

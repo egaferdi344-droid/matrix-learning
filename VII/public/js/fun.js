@@ -1202,6 +1202,9 @@ export function createMaxiVoiceSession({
           // Fallback apabila respons berupa WAV tunggal
           const blob = await res.blob();
           if (seq !== speechSeq) return;
+          if (!blob || blob.size < 16) {
+            throw new Error("Respons audio TTS kosong dari server");
+          }
           if (AudioClass) {
             await new Promise((resolve, reject) => {
               const url = URL.createObjectURL(blob);
