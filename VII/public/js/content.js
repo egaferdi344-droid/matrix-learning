@@ -185,6 +185,26 @@ export function renderHome(container, progress) {
       </div>
     </section>
 
+    <section class="challenge-card" aria-labelledby="challenge-heading">
+      <div class="challenge-grid">
+        <div>
+          <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap;">
+            <span class="badge badge-blue">Tantangan Cepat</span>
+            <span class="badge badge-warning" id="challenge-streak">Streak: 0</span>
+          </div>
+          <h3 id="challenge-heading" style="margin-bottom:6px;">Latih Otak dengan 1 Soal Acak!</h3>
+          <div id="challenge-prompt" style="font-size:0.95rem;margin-bottom:10px;"></div>
+          <div id="challenge-feedback" style="font-size:0.84rem;min-height:1.4em;"></div>
+        </div>
+        <div>
+          <div class="challenge-options" id="challenge-options"></div>
+          <div style="margin-top:10px;display:flex;justify-content:flex-end;">
+            <button type="button" class="btn btn-secondary btn-sm" id="challenge-next-btn">${ICONS.refresh} Soal Baru</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <div class="section-divider" aria-hidden="true"><span class="section-divider-glyph">PETA MODUL</span></div>
 
     <section aria-labelledby="modul-heading">
@@ -238,6 +258,100 @@ export function renderHome(container, progress) {
     caption.textContent = `r${sub[r]},${sub[c]} = ${v} · Baris ${r}, Kolom ${c}${note}`;
     playSound("pop");
   });
+
+  // Interactive Quick Challenge Widget on Beranda
+  const chPrompt = container.querySelector("#challenge-prompt");
+  const chOpts = container.querySelector("#challenge-options");
+  const chFeedback = container.querySelector("#challenge-feedback");
+  const chStreak = container.querySelector("#challenge-streak");
+  const chNext = container.querySelector("#challenge-next-btn");
+  let streak = 0;
+
+  const randInt = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
+
+  function makeChallenge() {
+    const kind = randInt(0, 2);
+    if (kind === 0) {
+      const a = randInt(1, 6), b = randInt(1, 5), c = randInt(1, 5), d = randInt(1, 6);
+      const ans = a * d - b * c;
+      const distractors = new Set([ans]);
+      while (distractors.size < 4) distractors.add(ans + randInt(-6, 6) || ans + 3);
+      return {
+        prompt: `Hitung determinan dari $A = \\begin{bmatrix} ${a} & ${b} \\\\ ${c} & ${d} \\end{bmatrix}$!`,
+        answer: String(ans),
+        options: Array.from(distractors).map(String).sort(() => Math.random() - 0.5),
+        explain: `$\\det(A) = (${a}\\times ${d}) - (${b}\\times ${c}) = ${a * d} - ${b * c} = ${ans}$.`,
+      };
+    } else if (kind === 1) {
+      const s = randInt(2, 5), x = randInt(2, 8);
+      const ans = s * x;
+      const distractors = new Set([ans]);
+      while (distractors.size < 4) distractors.add(ans + randInt(-5, 5) || ans + 2);
+      return {
+        prompt: `Jika skalar $s = ${s}$ dikalikan dengan elemen $p_{1,2} = ${x}$, berapa hasil elemen tersebut pada $sP$?`,
+        answer: String(ans),
+        options: Array.from(distractors).map(String).sort(() => Math.random() - 0.5),
+        explain: `Perkalian skalar mengalikan tiap elemen: $${s} \\times ${x} = ${ans}$.`,
+      };
+    } else {
+      const r = randInt(2, 5), c = randInt(2, 6);
+      const ans = `${r} × ${c}`;
+      const opts = new Set([ans, `${c} × ${r}`, `${r + 1} × ${c}`, `${r} × ${c + 1}`]);
+      return {
+        prompt: `Sebuah matriks punya <strong>${r} baris</strong> dan <strong>${c} kolom</strong>. Apa ordonya?`,
+        answer: ans,
+        options: Array.from(opts).sort(() => Math.random() - 0.5),
+        explain: `Ordo selalu ditulis (banyak baris × banyak kolom) = ${r} × ${c}.`,
+      };
+    }
+  }
+
+  let currentCh = null;
+  function loadChallenge() {
+    currentCh = makeChallenge();
+    chPrompt.innerHTML = currentCh.prompt;
+    chFeedback.innerHTML = "";
+    chOpts.innerHTML = currentCh.options
+      .map(
+        (opt, i) => `
+      <button type="button" class="choice-btn" data-val="${opt}">
+        <span class="choice-letter">${String.fromCharCode(65 + i)}</span>
+        <span>${opt}</span>
+      </button>`
+      )
+      .join("");
+    renderMath(chPrompt);
+  }
+
+  chOpts?.addEventListener("click", (e) => {
+    const btn = e.target.closest(".choice-btn");
+    if (!btn || btn.disabled) return;
+    const picked = btn.dataset.val;
+    const ok = picked === currentCh.answer;
+    chOpts.querySelectorAll(".choice-btn").forEach((b) => {
+      b.disabled = true;
+      if (b.dataset.val === currentCh.answer) b.classList.add("correct");
+      else if (b === btn && !ok) b.classList.add("wrong");
+    });
+    if (ok) {
+      streak++;
+      playSound("success");
+      chFeedback.innerHTML = `<span style="color:var(--success);font-weight:700;">Benar!</span> ${currentCh.explain}`;
+    } else {
+      streak = 0;
+      playSound("wrong");
+      chFeedback.innerHTML = `<span style="color:var(--error);font-weight:700;">Belum tepat.</span> ${currentCh.explain}`;
+    }
+    chStreak.textContent = `Streak: ${streak}`;
+    renderMath(chFeedback);
+  });
+
+  chNext?.addEventListener("click", () => {
+    playSound("pop");
+    loadChallenge();
+  });
+
+  loadChallenge();
 }
 
 /* ==========================================================================
@@ -878,7 +992,14 @@ export function renderModule(container, moduleId, progress, callbacks) {
         </div>
       </div>
 
-      <section class="content-section">
+      <nav class="module-toc" id="module-toc" aria-label="Lompat ke bagian modul">
+        <button type="button" class="toc-chip" data-scroll="sec-tujuan">1. Tujuan</button>
+        <button type="button" class="toc-chip" data-scroll="sec-materi">2. Materi &amp; Contoh</button>
+        <button type="button" class="toc-chip" data-scroll="sec-checkpoint">3. Cek Pemahaman</button>
+        <button type="button" class="toc-chip" data-scroll="sec-ringkasan">4. Ringkasan</button>
+      </nav>
+
+      <section class="content-section" id="sec-tujuan">
         <div class="callout-definition" style="background:var(--surface);border-color:var(--border);border-left-color:${mod.accent};">
           <div class="callout-label" style="color:${mod.accent};">${ICONS.target} Tujuan Belajar Modul Ini (Dirumuskan untuk Website)</div>
           <ul style="margin:6px 0 0;padding-left:18px;font-size:0.88rem;display:flex;flex-direction:column;gap:4px;">
@@ -898,10 +1019,10 @@ export function renderModule(container, moduleId, progress, callbacks) {
         }
       </section>
 
-      ${getModuleBodyHtml(mod.id)}
+      <div id="sec-materi">${getModuleBodyHtml(mod.id)}</div>
 
       <!-- Inline Mini-Checkpoint -->
-      <section class="checkpoint-card" aria-labelledby="cp-heading">
+      <section class="checkpoint-card" id="sec-checkpoint" aria-labelledby="cp-heading">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;">
           <span class="badge badge-blue">Cek Pemahaman Singkat</span>
           <a href="#/kuis?modul=${mod.id}" style="font-size:0.8rem;font-weight:600;">Ke Kuis Lengkap Modul ${mod.code} →</a>
@@ -922,7 +1043,7 @@ export function renderModule(container, moduleId, progress, callbacks) {
       </section>
 
       <!-- Module Summary -->
-      <section class="content-section">
+      <section class="content-section" id="sec-ringkasan">
         <div class="visual-box bg-matrix-dots">
           <h3 style="font-size:1.02rem;margin-bottom:8px;">Ringkasan Modul ${mod.code}</h3>
           <ul style="margin:0;padding-left:18px;font-size:0.9rem;display:flex;flex-direction:column;gap:6px;">
@@ -949,6 +1070,14 @@ export function renderModule(container, moduleId, progress, callbacks) {
       </nav>
     </article>
   `;
+
+  // Wire TOC smooth scroll buttons
+  container.querySelector("#module-toc")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-scroll]");
+    if (!btn) return;
+    const target = container.querySelector(`#${btn.dataset.scroll}`);
+    target?.scrollIntoView({ behavior: "smooth", block: "start" });
+  });
 
   // Wire completion & bookmark buttons (in-place update, preserves local widget state & scroll)
   const topCompleteBtn = container.querySelector("#toggle-complete-btn");

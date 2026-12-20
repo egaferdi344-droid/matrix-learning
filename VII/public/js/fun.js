@@ -379,14 +379,50 @@ export function cleanMathTextForSpeech(raw) {
 }
 
 let activeSpeechSeq = 0;
+let cachedVoices = [];
+
+const VOICE_STYLE_KEY = "matrix_learning_voice_style";
+export const VOICE_STYLES = {
+  ceria: { label: "Ceria", pitch: 1.22, rate: 1.05 },
+  hangat: { label: "Hangat", pitch: 1.1, rate: 1.0 },
+  santai: { label: "Santai", pitch: 0.96, rate: 0.98 },
+};
+
+export function getVoiceStyle() {
+  const saved = window.localStorage.getItem(VOICE_STYLE_KEY);
+  return VOICE_STYLES[saved] ? saved : "ceria";
+}
+
+export function cycleVoiceStyle() {
+  const keys = Object.keys(VOICE_STYLES);
+  const current = getVoiceStyle();
+  const next = keys[(keys.indexOf(current) + 1) % keys.length];
+  window.localStorage.setItem(VOICE_STYLE_KEY, next);
+  return next;
+}
+
+if (typeof window !== "undefined" && window.speechSynthesis) {
+  const refreshVoices = () => {
+    try {
+      cachedVoices = window.speechSynthesis.getVoices() || [];
+    } catch {}
+  };
+  refreshVoices();
+  window.speechSynthesis.addEventListener?.("voiceschanged", refreshVoices);
+}
 
 function pickBestIndonesianVoice() {
-  const voices = window.speechSynthesis.getVoices() || [];
+  const voices = cachedVoices.length ? cachedVoices : (window.speechSynthesis.getVoices() || []);
   const idVoices = voices.filter((v) => v.lang && v.lang.toLowerCase().startsWith("id"));
   if (!idVoices.length) return null;
+
+  // Hindari suara Google Asisten yang kaku jika ada suara natural lain (Gadis / Ardi / Damayanti / Natural / Neural)
+  const nonGoogle = idVoices.filter((v) => !/google/i.test(v.name));
+  const preferredPool = nonGoogle.length ? nonGoogle : idVoices;
+
   return (
-    idVoices.find((v) => /google|natural|neural|gadis|ardi/i.test(v.name)) ||
-    idVoices[0]
+    preferredPool.find((v) => /gadis|damayanti|natural|neural|andika|ardi/i.test(v.name)) ||
+    preferredPool[0]
   );
 }
 
@@ -452,6 +488,7 @@ export function speakRobotText(text, { onStart, onEnd } = {}) {
 
     const chunks = splitIntoSpeechChunks(spoken);
     const voice = pickBestIndonesianVoice();
+    const style = VOICE_STYLES[getVoiceStyle()] || VOICE_STYLES.ceria;
     let idx = 0;
     let started = false;
 
@@ -463,8 +500,8 @@ export function speakRobotText(text, { onStart, onEnd } = {}) {
       }
       const utter = new SpeechSynthesisUtterance(chunks[idx]);
       utter.lang = "id-ID";
-      utter.rate = 0.98;
-      utter.pitch = 1.0;
+      utter.rate = style.rate;
+      utter.pitch = style.pitch;
       if (voice) utter.voice = voice;
 
       utter.onstart = () => {

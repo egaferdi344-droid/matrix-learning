@@ -9,6 +9,9 @@ import { MODULES } from "/data/learning-content.js";
 import { ICONS } from "./icons.js";
 import {
   getMaxiSvg,
+  getVoiceStyle,
+  cycleVoiceStyle,
+  VOICE_STYLES,
   isVoiceAutoSpeak,
   setVoiceAutoSpeak,
   isSpeechInputSupported,
@@ -394,6 +397,9 @@ export function initFloatingTutor() {
           <button type="button" class="icon-btn" id="floating-point-btn" aria-label="Tunjuk bagian layar agar Maxi melihatnya" aria-pressed="false" title="Tunjuk bagian layar">
             ${ICONS.target}
           </button>
+          <button type="button" class="icon-btn" id="floating-style-btn" aria-label="Ganti gaya suara Maxi" title="Ganti gaya suara (Ceria / Hangat / Santai)" style="width:auto;padding:0 7px;font-size:0.68rem;font-weight:700;">
+            ${VOICE_STYLES[getVoiceStyle()]?.label || "Ceria"}
+          </button>
           <button type="button" class="icon-btn" id="floating-voice-toggle" aria-label="Toggle suara robot" aria-pressed="${autoSpeak}" title="Suara lisan otomatis">
             ${autoSpeak ? ICONS.volumeOn : ICONS.volumeOff}
           </button>
@@ -454,6 +460,7 @@ export function initFloatingTutor() {
   const closeBtn = wrap.querySelector("#floating-ai-close");
   const clearBtn = wrap.querySelector("#floating-ai-clear");
   const pointBtn = wrap.querySelector("#floating-point-btn");
+  const styleBtn = wrap.querySelector("#floating-style-btn");
   const screenBar = wrap.querySelector("#floating-screen-bar");
   const screenTextEl = wrap.querySelector("#floating-screen-text");
   const screenClearBtn = wrap.querySelector("#floating-screen-clear");
@@ -469,6 +476,8 @@ export function initFloatingTutor() {
   const sendBtn = wrap.querySelector("#floating-ai-send");
 
   let isLoading = false;
+  let isMaxiSpeaking = false;
+  let convoActiveUntil = 0;
   let statusChecked = false;
   let isConfigured = false;
   let currentModuleId = "";
@@ -788,19 +797,25 @@ export function initFloatingTutor() {
   // Maxi berbicara sendiri secara proaktif setiap ~22 detik untuk menanyakan kabar belajar
   const proactiveLines = [
     "Lagi pelajari matriks nih! Ada yang bikin bingung?",
-    "Kalau butuh petunjuk soal, panggil namaku 'Maxi' ya!",
-    "Semangat! Klik aku kapan saja kalau mau diskusi.",
+    "Kalau butuh petunjuk soal, langsung ngomong aja ya, aku dengerin!",
+    "Semangat! Ngobrol aja kapan saja kalau mau diskusi.",
   ];
   let proIdx = 0;
   setInterval(() => {
-    if (wrap.hidden || !panel.hidden || isLoading || wakeActive || currentMood !== "happy") return;
+    if (wrap.hidden || !panel.hidden || isLoading || isMaxiSpeaking || currentMood !== "happy") return;
     const line = proactiveLines[proIdx % proactiveLines.length];
     proIdx++;
     showBubble(line, 4800);
     if (autoSpeak && userHasInteracted && isSpeechOutputSupported() && !window.speechSynthesis.speaking) {
       speakRobotText(line, {
-        onStart: () => setMood("speaking", defaultSub()),
-        onEnd: () => setMood("happy", defaultSub()),
+        onStart: () => {
+          isMaxiSpeaking = true;
+          setMood("speaking", defaultSub());
+        },
+        onEnd: () => {
+          setTimeout(() => { isMaxiSpeaking = false; }, 450);
+          setMood("happy", defaultSub());
+        },
       });
     }
   }, 22000);
@@ -819,8 +834,14 @@ export function initFloatingTutor() {
     showBubble(promptMsg, 8000, topic);
     if (autoSpeak && userHasInteracted && isSpeechOutputSupported()) {
       speakRobotText(promptMsg, {
-        onStart: () => setMood("speaking", defaultSub()),
-        onEnd: () => setMood("happy", defaultSub()),
+        onStart: () => {
+          isMaxiSpeaking = true;
+          setMood("speaking", defaultSub());
+        },
+        onEnd: () => {
+          setTimeout(() => { isMaxiSpeaking = false; }, 450);
+          setMood("happy", defaultSub());
+        },
       });
     } else {
       setTimeout(() => {
@@ -831,20 +852,22 @@ export function initFloatingTutor() {
 
   // Sembunyikan bubble awal setelah 5 detik agar tidak mengganggu
   bubbleTimer = setTimeout(() => {
-    if (!wakeActive && currentMood === "happy") bubbleEl.hidden = true;
+    if (currentMood === "happy") bubbleEl.hidden = true;
   }, 5000);
 
   function speak(text) {
     if (!isSpeechOutputSupported()) return;
     speakRobotText(text, {
       onStart: () => {
+        isMaxiSpeaking = true;
         setMood("speaking", "Maxi sedang berbicara...");
         showBubble("Sedang menjawab...", 0);
       },
       onEnd: () => {
-        setMood(wakeActive ? "listening" : "happy", defaultSub());
-        if (wakeActive) showBubble('Aktif: panggil "Maxi"', 0);
-        else bubbleEl.hidden = true;
+        setTimeout(() => { isMaxiSpeaking = false; }, 450);
+        convoActiveUntil = Date.now() + 60000;
+        setMood("happy", defaultSub());
+        bubbleEl.hidden = true;
       },
     });
   }
@@ -893,9 +916,10 @@ export function initFloatingTutor() {
   function closePanel() {
     panel.hidden = true;
     toggleBtn.setAttribute("aria-expanded", "false");
-    stopRobotSpeech();
-    if (activeRecognizer) activeRecognizer.stop();
-    setMood(wakeActive ? "listening" : "happy", defaultSub());
+    // Jangan hentikan suara Maxi saat kolom chat ditutup agar tetap bisa ngobrol lisan!
+    if (!isMaxiSpeaking && !isLoading) {
+      setMood("happy", defaultSub());
+    }
   }
 
   const togglePanel = () => {
@@ -906,6 +930,19 @@ export function initFloatingTutor() {
 
   toggleBtn.addEventListener("click", togglePanel);
   closeBtn.addEventListener("click", closePanel);
+
+  styleBtn?.addEventListener("click", () => {
+    const next = cycleVoiceStyle();
+    const label = VOICE_STYLES[next]?.label || next;
+    styleBtn.textContent = label;
+    showBubble(`Gaya suara: ${label}!`, 2400);
+    if (autoSpeak && isSpeechOutputSupported()) {
+      speakRobotText(`Oke, sekarang aku pakai suara ${label} ya!`, {
+        onStart: () => { isMaxiSpeaking = true; setMood("speaking", defaultSub()); },
+        onEnd: () => { setTimeout(() => { isMaxiSpeaking = false; }, 350); setMood("happy", defaultSub()); },
+      });
+    }
+  });
 
   voiceBtn.addEventListener("click", () => {
     autoSpeak = !autoSpeak;
@@ -961,8 +998,9 @@ export function initFloatingTutor() {
       if (autoSpeak || fromVoice) {
         speak(answer);
       } else {
-        setMood(wakeActive ? "listening" : "happy", defaultSub());
-        if (!wakeActive) bubbleEl.hidden = true;
+        convoActiveUntil = Date.now() + 60000;
+        setMood("happy", defaultSub());
+        bubbleEl.hidden = true;
       }
     } catch (err) {
       loadingEl.remove();
@@ -998,39 +1036,64 @@ export function initFloatingTutor() {
     rec.maxAlternatives = 1;
     wakeRecognizer = rec;
 
+    let interimTimer = null;
+    let pendingInterim = "";
+
+    const dispatchSpoken = (rawTranscript) => {
+      clearTimeout(interimTimer);
+      pendingInterim = "";
+      const transcript = (rawTranscript || "").trim();
+      if (!transcript || isLoading || isMaxiSpeaking) return;
+
+      const wakeMatch = transcript.match(/\b(?:hai\s+|halo\s+|hey\s+|oi\s+)?(?:maxi|maksi|maxy)\b[\s,.:!?]*(.*)$/i);
+      if (wakeMatch) {
+        const rest = (wakeMatch[1] || "").trim();
+        convoActiveUntil = Date.now() + 90000;
+        if (rest.length >= 2) {
+          wakeAwaitQuestion = false;
+          send(rest, true);
+        } else {
+          wakeAwaitQuestion = true;
+          showBubble("Iya, kenapa? Ngobrol yuk!", 4000);
+          if (autoSpeak && isSpeechOutputSupported()) {
+            speakRobotText("Iya, ada apa nih? Yuk ngobrol!", {
+              onStart: () => { isMaxiSpeaking = true; setMood("speaking", defaultSub()); },
+              onEnd: () => { setTimeout(() => { isMaxiSpeaking = false; }, 350); setMood("happy", defaultSub()); },
+            });
+          }
+        }
+        return;
+      }
+
+      const inConversation = wakeAwaitQuestion || !panel.hidden || Date.now() < convoActiveUntil;
+      const looksLikeSentence = transcript.split(/\s+/).length >= 2;
+      if (inConversation || looksLikeSentence) {
+        wakeAwaitQuestion = false;
+        convoActiveUntil = Date.now() + 90000;
+        send(transcript, true);
+      }
+    };
+
     rec.onresult = (event) => {
-      if (isLoading) return;
+      if (isLoading || isMaxiSpeaking || window.speechSynthesis?.speaking) return;
       for (let i = event.resultIndex; i < event.results.length; i++) {
         const res = event.results[i];
         const transcript = (res[0]?.transcript || "").trim();
         if (!transcript) continue;
 
-        const wakeMatch = transcript.match(/\b(?:hai\s+|halo\s+|hey\s+|oi\s+)?(?:maxi|maksi|maxy)\b[\s,.:!?]*(.*)$/i);
-        if (wakeMatch) {
-          const now = Date.now();
-          const rest = (wakeMatch[1] || "").trim();
-          if (now - lastWakeTriggerAt > 1200) {
-            lastWakeTriggerAt = now;
-            stopRobotSpeech();
-            openPanel();
-            setMood("listening", "Ya, Maxi dengar!");
-            showBubble("Ya! Aku dengar!", 2500);
-            if (!rest && isSpeechOutputSupported()) {
-              speakRobotText("Ya, ada yang bisa Maxi bantu?", {});
+        if (!res.isFinal) {
+          // Feedback visual instan begitu suara mulai masuk!
+          pendingInterim = transcript;
+          setMood("listening", "Maxi mendengarkan...");
+          showBubble(`"${transcript.slice(0, 48)}${transcript.length > 48 ? "..." : ""}"`, 0);
+          clearTimeout(interimTimer);
+          interimTimer = setTimeout(() => {
+            if (pendingInterim.length >= 3) {
+              dispatchSpoken(pendingInterim);
             }
-          }
-          if (res.isFinal) {
-            if (rest.length >= 3) {
-              wakeAwaitQuestion = false;
-              send(rest, true);
-            } else {
-              wakeAwaitQuestion = true;
-              showBubble("Ya, mau tanya apa?", 0);
-            }
-          }
-        } else if (wakeAwaitQuestion && res.isFinal && transcript.length >= 2) {
-          wakeAwaitQuestion = false;
-          send(transcript, true);
+          }, 1100);
+        } else {
+          dispatchSpoken(transcript);
         }
       }
     };
@@ -1040,7 +1103,7 @@ export function initFloatingTutor() {
         stopWakeMode();
         if (!silent) {
           openPanel();
-          appendMsg("error", "Izin mikrofon ditolak. Aktifkan izin mikrofon di browser agar bisa memanggil 'Maxi'.");
+          appendMsg("error", "Izin mikrofon ditolak. Aktifkan izin mikrofon di browser agar bisa ngobrol langsung dengan Maxi.");
         }
       }
     };
@@ -1051,7 +1114,7 @@ export function initFloatingTutor() {
           if (wakeActive && wakeRecognizer === rec) {
             try { rec.start(); } catch {}
           }
-        }, 450);
+        }, 120);
       }
     };
 
