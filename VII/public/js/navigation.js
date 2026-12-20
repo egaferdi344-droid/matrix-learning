@@ -90,40 +90,97 @@ export function initSidebar() {
   const appShell = document.getElementById("app-shell");
   const focusBtn = document.getElementById("focus-toggle-btn");
 
+  const isMobile = () => window.matchMedia("(max-width: 960px)").matches;
+
+  const syncAria = () => {
+    const mobile = isMobile();
+    const isExpanded = mobile
+      ? Boolean(sidebar?.classList.contains("open"))
+      : !appShell?.classList.contains("focus-mode");
+    openBtn?.setAttribute("aria-expanded", String(isExpanded));
+    const isFocus = Boolean(appShell?.classList.contains("focus-mode"));
+    focusBtn?.setAttribute("aria-pressed", String(isFocus));
+    focusBtn?.setAttribute("aria-label", isFocus ? "Keluar dari mode fokus" : "Aktifkan mode fokus");
+  };
+
   const close = () => {
-    sidebar?.classList.remove("open");
-    backdrop?.classList.remove("open");
-    openBtn?.setAttribute("aria-expanded", "false");
+    if (isMobile()) {
+      sidebar?.classList.remove("open");
+      backdrop?.classList.remove("open");
+    } else {
+      appShell?.classList.add("focus-mode");
+      sidebar?.classList.remove("open");
+      backdrop?.classList.remove("open");
+    }
+    syncAria();
   };
 
   const open = () => {
-    sidebar?.classList.add("open");
-    backdrop?.classList.add("open");
-    openBtn?.setAttribute("aria-expanded", "true");
+    if (isMobile()) {
+      appShell?.classList.remove("focus-mode");
+      sidebar?.classList.add("open");
+      backdrop?.classList.add("open");
+    } else {
+      appShell?.classList.remove("focus-mode");
+      sidebar?.classList.remove("open");
+      backdrop?.classList.remove("open");
+    }
+    syncAria();
   };
 
-  openBtn?.addEventListener("click", () => {
-    if (sidebar?.classList.contains("open")) close();
-    else open();
-  });
-  closeBtn?.addEventListener("click", close);
-  backdrop?.addEventListener("click", close);
+  const toggle = () => {
+    if (isMobile()) {
+      if (sidebar?.classList.contains("open")) close();
+      else open();
+    } else {
+      if (appShell?.classList.contains("focus-mode")) open();
+      else close();
+    }
+  };
 
-  // Close drawer on navigation click (mobile)
+  openBtn?.addEventListener("click", toggle);
+  closeBtn?.addEventListener("click", close);
+  backdrop?.addEventListener("click", () => {
+    sidebar?.classList.remove("open");
+    backdrop?.classList.remove("open");
+    syncAria();
+  });
+
+  // Tutup drawer saat klik navigasi pada layar kecil saja
   sidebar?.addEventListener("click", (e) => {
-    if (e.target.closest("a.nav-link") || e.target.closest("a.brand") || e.target.closest("a.sidebar-progress-card")) {
+    if (
+      isMobile() &&
+      (e.target.closest("a.nav-link") || e.target.closest("a.brand") || e.target.closest("a.sidebar-progress-card"))
+    ) {
       close();
     }
   });
 
-  // Focus mode (desktop)
+  // Mode fokus (desktop) tetap sinkron dengan tombol sidebar
   focusBtn?.addEventListener("click", () => {
-    const isFocus = appShell.classList.toggle("focus-mode");
-    focusBtn.setAttribute("aria-pressed", String(isFocus));
-    focusBtn.setAttribute("aria-label", isFocus ? "Keluar dari mode fokus" : "Aktifkan mode fokus");
+    if (appShell?.classList.contains("focus-mode")) open();
+    else close();
   });
 
-  return { close };
+  // Bersihkan state drawer saat ukuran layar berubah antara layar kecil & fullscreen
+  window.addEventListener("resize", () => {
+    if (!isMobile()) {
+      sidebar?.classList.remove("open");
+      backdrop?.classList.remove("open");
+    } else if (appShell?.classList.contains("focus-mode")) {
+      appShell.classList.remove("focus-mode");
+    }
+    syncAria();
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && isMobile() && sidebar?.classList.contains("open")) {
+      close();
+    }
+  });
+
+  syncAria();
+  return { close, open, toggle };
 }
 
 export function updateSidebarProgressAndModules(progress, activeHash) {

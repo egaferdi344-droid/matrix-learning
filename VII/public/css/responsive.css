@@ -16,12 +16,14 @@
 }
 
 @media (max-width: 960px) {
-  .sidebar {
+  .app-shell .sidebar,
+  .app-shell.focus-mode .sidebar {
     transform: translateX(-100%);
     box-shadow: var(--shadow-lg);
   }
 
-  .sidebar.open {
+  .app-shell .sidebar.open,
+  .app-shell.focus-mode .sidebar.open {
     transform: translateX(0);
   }
 
@@ -33,7 +35,8 @@
     display: block;
   }
 
-  .main-wrap {
+  .app-shell .main-wrap,
+  .app-shell.focus-mode .main-wrap {
     margin-left: 0;
   }
 
