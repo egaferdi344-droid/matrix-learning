@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
   MAXI_STATES,
   createMaxiVoiceSession,
+  saveVoicePrefs,
   scoreIndonesianFemaleVoice,
   pickBestIndonesianVoice,
   isLikelySelfEcho,
@@ -188,7 +189,37 @@ describe("Sistem Suara & State Machine Maxi", () => {
     manualRec.emitResult("apa itu matriks identitas", true);
     manualRec.stop();
     assert.equal(finalSeen, "apa itu matriks identitas");
+    // Kembalikan wakeModeEnabled ke false setelah tes selesai
+    saveVoicePrefs({ wakeModeEnabled: false });
     assert.equal(session.getState(), MAXI_STATES.IDLE);
+  });
+
+  it("membiarkan wake mic tetap terbuka saat Maxi bicara (tanpa abort/chime) dan memblokir gema suara sendiri", () => {
+    const env = createMockSpeechEnv();
+    saveVoicePrefs({ wakeModeEnabled: true, ttsEngine: "browser" });
+    const session = createMaxiVoiceSession({
+      synth: env.synth,
+      UtteranceCtor: env.MockUtterance,
+      RecognitionCtor: env.MockRecognition,
+    });
+
+    const heard = [];
+    session.startWake({ onFinal: (t) => heard.push(t) });
+    const wakeRec = env.createdRecognizers[0];
+
+    session.speak("Determinan matriks dua kali dua adalah ad dikurangi bc.");
+    assert.equal(session.getState(), MAXI_STATES.SPEAKING);
+    // Wake recognizer tidak di-abort saat bicara -> menghindari notif mic berulang
+    assert.equal(wakeRec.aborted, false);
+    assert.equal(env.createdRecognizers.length, 1);
+
+    // Saat masih berbicara, suara apapun diabaikan (anti-loop)
+    wakeRec.emitResult("determinan matriks dua kali dua", true);
+    assert.equal(heard.length, 0);
+
+    session.stopSpeech();
+    assert.equal(session.getState(), MAXI_STATES.IDLE);
+    saveVoicePrefs({ wakeModeEnabled: false });
   });
 });
 

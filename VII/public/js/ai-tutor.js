@@ -171,6 +171,9 @@ export function renderAiTutorPage(container, progress = null) {
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
         <button type="button" class="btn btn-secondary btn-sm" id="tutor-stop-voice-btn" hidden>Hentikan Suara</button>
+        <button type="button" class="voice-toggle-pill ${prefs.wakeModeEnabled ? "on" : ""}" id="tutor-wake-toggle" aria-pressed="${prefs.wakeModeEnabled}" title="Tetap menyimak setelah Maxi selesai menjawab">
+          ${ICONS.mic}<span>Mic Lanjut: ${prefs.wakeModeEnabled ? "Aktif" : "Mati"}</span>
+        </button>
         <button type="button" class="voice-toggle-pill ${prefs.autoSpeak ? "on" : ""}" id="tutor-voice-toggle" aria-pressed="${prefs.autoSpeak}">
           ${ICONS.volumeOn}<span>Suara: ${prefs.autoSpeak ? "Aktif" : "Mati"}</span>
         </button>
@@ -285,6 +288,7 @@ export function renderAiTutorPage(container, progress = null) {
   const robotTitle = container.querySelector("#tutor-robot-title");
   const robotSub = container.querySelector("#tutor-robot-sub");
   const voiceEq = container.querySelector("#tutor-voice-eq");
+  const wakeToggle = container.querySelector("#tutor-wake-toggle");
   const voiceToggle = container.querySelector("#tutor-voice-toggle");
   const stopVoiceBtn = container.querySelector("#tutor-stop-voice-btn");
   const voiceSelect = container.querySelector("#tutor-voice-select");
@@ -469,7 +473,7 @@ export function renderAiTutorPage(container, progress = null) {
     }
 
     maxiVoice.stopSpeech();
-    maxiVoice.stopActiveRecognition({ keepWakeDesired: false });
+    maxiVoice.stopManualRecognition();
     isLoading = true;
     sendBtn.disabled = true;
     sendBtn.querySelector("span").textContent = "Mengirim...";
@@ -516,6 +520,53 @@ export function renderAiTutorPage(container, progress = null) {
       sendBtn.disabled = false;
       sendBtn.querySelector("span").textContent = "Kirim";
     }
+  }
+
+  function startFullPageHandsFree() {
+    if (!isSpeechInputSupported()) {
+      appendMessage("error", "Browser ini belum mendukung pengenalan suara. Gunakan Chrome atau Edge terbaru.");
+      saveVoicePrefs({ wakeModeEnabled: false });
+      wakeToggle.classList.remove("on");
+      wakeToggle.setAttribute("aria-pressed", "false");
+      wakeToggle.querySelector("span").textContent = "Mic Lanjut: Mati";
+      return;
+    }
+    maxiVoice.startWake({
+      onInterim: (txt) => {
+        if (!isLoading) input.value = txt;
+      },
+      onFinal: (transcript) => {
+        if (isLoading || !container.isConnected) return;
+        const clean = transcript.replace(/^(?:hai\s+|halo\s+|hey\s+|oi\s+)?(?:maxi|maksi|maxy)\b[\s,.:!?]*/i, "").trim() || transcript;
+        if (clean.length >= 2) {
+          input.value = clean;
+          submitMessage(clean, true);
+        }
+      },
+      onFatalError: (msg) => {
+        wakeToggle.classList.remove("on");
+        wakeToggle.setAttribute("aria-pressed", "false");
+        wakeToggle.querySelector("span").textContent = "Mic Lanjut: Mati";
+        appendMessage("error", msg);
+      },
+    });
+  }
+
+  wakeToggle.addEventListener("click", () => {
+    const next = !getVoicePrefs().wakeModeEnabled;
+    prefs = saveVoicePrefs({ wakeModeEnabled: next });
+    wakeToggle.classList.toggle("on", next);
+    wakeToggle.setAttribute("aria-pressed", String(next));
+    wakeToggle.querySelector("span").textContent = `Mic Lanjut: ${next ? "Aktif" : "Mati"}`;
+    if (next) {
+      startFullPageHandsFree();
+    } else {
+      maxiVoice.stopActiveRecognition({ keepWakeDesired: false });
+    }
+  });
+
+  if (prefs.wakeModeEnabled && isSpeechInputSupported()) {
+    startFullPageHandsFree();
   }
 
   voiceToggle.addEventListener("click", () => {
@@ -1209,10 +1260,8 @@ export function initFloatingTutor(getProgress = null) {
   function closePanel() {
     panel.hidden = true;
     toggleBtn.setAttribute("aria-expanded", "false");
-    // Jika sedang mendengarkan manual, hentikan agar tidak diam-diam menyalakan mikrofon
-    if (maxiVoice.getState() === MAXI_STATES.LISTENING) {
-      maxiVoice.stopActiveRecognition({ keepWakeDesired: getVoicePrefs().wakeModeEnabled });
-    }
+    // Hentikan mic manual jika aktif; jika Wake Mode memang dinyalakan user, biarkan tetap rapi tanpa restart paksa
+    maxiVoice.stopManualRecognition();
     if (!getVoicePrefs().wakeModeEnabled) {
       maxiVoice.stopActiveRecognition({ keepWakeDesired: false });
     }
@@ -1262,8 +1311,8 @@ export function initFloatingTutor(getProgress = null) {
           }
           return;
         }
-        // Hanya tanggap tanpa kata "Maxi" jika benar-benar sedang menunggu lanjutan pertanyaan
-        if (wakeAwaitQuestion && Date.now() < convoActiveUntil && transcript.length >= 3) {
+        // Saat panel obrolan sedang terbuka dan Wake Mode aktif, lanjutkan obrolan tanpa harus menyebut "Maxi" di tiap kalimat
+        if ((!panel.hidden || (wakeAwaitQuestion && Date.now() < convoActiveUntil)) && transcript.length >= 2) {
           wakeAwaitQuestion = false;
           openPanel();
           send(transcript, true);
@@ -1336,7 +1385,7 @@ export function initFloatingTutor(getProgress = null) {
     }
 
     maxiVoice.stopSpeech();
-    maxiVoice.stopActiveRecognition({ keepWakeDesired: getVoicePrefs().wakeModeEnabled });
+    maxiVoice.stopManualRecognition();
     isLoading = true;
     sendBtn.disabled = true;
     maxiVoice.setState(MAXI_STATES.THINKING);
