@@ -894,7 +894,14 @@ export function renderAiTutorPage(container, progress = null) {
     if (!container.isConnected) return;
     statusInfo = st;
     if (st.configured) {
-      const provLabel = st.provider === "gemini" ? "Google Gemini" : "OpenAI";
+      const provLabel =
+        st.provider === "gemini"
+          ? st.dualApi
+            ? "Gemini + OpenRouter"
+            : "Google Gemini"
+          : st.provider === "openrouter"
+          ? "OpenRouter"
+          : "OpenAI";
       statusBadge.textContent = `Siap (${provLabel})`;
       statusBadge.className = "badge badge-success";
       configAlert.hidden = true;
