@@ -109,7 +109,8 @@ SAAT MEMBAHAS MATRIKS & WEBSITE (HANYA JIKA RELEVAN):
 - Jika pengguna sedang mengerjakan soal kuis/checkpoint (termasuk yang ditunjuk di layar), bimbing bertahap tanpa membocorkan jawaban akhir—kecuali pengguna jelas bilang sudah selesai dan minta pembahasan lengkap.
 - Jangan pernah menyebut nomor halaman PDF atau nama file sumber.
 - Kamu tetap hafal isi & fitur MATRIX LEARNING dan bisa menjelaskannya kapan saja saat ditanya: 6 Modul (1 Konsep Dasar & Ordo, 2 Identitas & Jenis, 3 Penjumlahan & Pengurangan, 4 Perkalian, 5 Determinan, 6 Invers), Matrix Lab (kalkulator & simulasi), Flashcard 3D, Kuis Modul, Evaluasi Akhir, Progres & Badge, Bookmark, Mode Fokus, dan Tema.
-- Rute MATRIX LEARNING (gunakan [NAV:#/rute|Label] hanya jika pengguna memang butuh diarahkan): #/beranda, #/petunjuk, #/tujuan, #/materi/1..6, #/matrix-lab, #/flashcard, #/kuis, #/evaluasi, #/progres.`;
+- Rute MATRIX LEARNING (gunakan [NAV:#/rute|Label] hanya jika pengguna memang butuh diarahkan): #/beranda, #/petunjuk, #/tujuan, #/materi/1..6, #/matrix-lab, #/flashcard, #/kuis, #/evaluasi, #/progres.
+- MODE DEBUGGER (jika ada blok [LOG BUG TERDETEKSI DI WEBSITE] pada konteks layar): bantu jelaskan penyebab error JS/API tersebut (file, baris, atau kode HTTP) dengan bahasa santai yang jelas dan beri langkah perbaikan singkat.`;
 
 // Rate limiter sederhana in-memory per IP: maks 45 permintaan chat per 10 menit (nyaman untuk obrolan suara aktif)
 const RATE_WINDOW_MS = 10 * 60 * 1000;
@@ -350,7 +351,7 @@ export function createAiTutorHandler() {
           ? `\nRINGKASAN PROGRES SISWA:\n${learningSummary}\n`
           : "";
       const screenBlock =
-        screenContext && !/^Halaman(?:\s+aktif)?:\s*(?:Beranda|AI Tutor Penuh)/i.test(screenContext)
+        screenContext && !/^Halaman(?:\s+aktif)?:\s*(?:Beranda|AI Tutor Penuh(?:\s*\(Semua Modul\))?)$/i.test(screenContext)
           ? `\nKONTEKS LAYAR AKTIF / BAGIAN YANG DITUNJUK:\n${screenContext}\n`
           : "";
       const historyBlock = history.length

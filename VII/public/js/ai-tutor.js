@@ -24,6 +24,15 @@ import {
 } from "./fun.js";
 import { renderMath, renderSafeAiText } from "./math-render.js";
 import { getCompactLearningSummary } from "./progress.js";
+import {
+  initMaxiDebugger,
+  isDebugMode,
+  setDebugMode,
+  getBugLogs,
+  clearBugLogs,
+  getCompactBugContext,
+  onBugDetected,
+} from "./debugger.js";
 
 export const MAXI_MODES = [
   { id: "belajar", label: "Belajar Materi", placeholder: "Tanya konsep matriks yang ingin dipelajari pelan-pelan..." },
@@ -671,9 +680,11 @@ export function renderAiTutorPage(container, progress = null) {
     input.value = "";
 
     const selectedMod = MODULES.find((m) => String(m.id) === String(modSelect.value));
-    const pageContext = selectedMod
+    const basePageContext = selectedMod
       ? `Halaman: AI Tutor Penuh · Fokus: Modul ${selectedMod.code} (${selectedMod.shortTitle})`
       : "Halaman: AI Tutor Penuh (Semua Modul)";
+    const bugCtx = isDebugMode() ? getCompactBugContext() : "";
+    const pageContext = bugCtx ? `${basePageContext}\n${bugCtx}` : basePageContext;
     const learningSummary = progress ? getCompactLearningSummary(progress) : "";
 
     const loadingEl = appendMessage("assistant", "Sedang menyusun jawaban...");
@@ -922,6 +933,7 @@ export function renderAiTutorPage(container, progress = null) {
 
 export function initFloatingTutor(getProgress = null) {
   if (document.getElementById("floating-ai-wrap")) return { syncRoute() {} };
+  initMaxiDebugger();
 
   let prefs = getVoicePrefs();
   let activeMode = "tanya";
@@ -955,6 +967,9 @@ export function initFloatingTutor(getProgress = null) {
         </div>
         <div class="floating-ai-head-actions">
           <button type="button" class="icon-btn floating-stop-mini" id="floating-stop-speech-chip" hidden title="Hentikan suara Maxi">Stop</button>
+          <button type="button" class="icon-btn" id="floating-debug-btn" aria-label="Mode Debugger Maxi (pantau bug website)" aria-pressed="${isDebugMode()}" title="Mode Debugger (deteksi bug otomatis)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2l1.88 1.88"/><path d="M14.12 3.88L16 2"/><path d="M9 7.13v-1a3.003 3.003 0 1 1 6 0v1"/><path d="M12 20c-3.3 0-6-2.7-6-6v-3a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v3c0 3.3-2.7 6-6 6"/><path d="M12 20v-9"/><path d="M6.53 9C4.6 8.8 3 7.1 3 5"/><path d="M6 13H2"/><path d="M3 21c0-2.1 1.7-3.9 3.8-4"/><path d="M20.97 5c0 2.1-1.6 3.8-3.5 4"/><path d="M22 13h-4"/><path d="M17.2 17c2.1.1 3.8 1.9 3.8 4"/></svg>
+          </button>
           <button type="button" class="icon-btn" id="floating-point-btn" aria-label="Tunjuk bagian layar agar Maxi melihatnya" aria-pressed="false" title="Tunjuk bagian layar">
             ${ICONS.target}
           </button>
@@ -1024,6 +1039,7 @@ export function initFloatingTutor(getProgress = null) {
   const bubbleEl = wrap.querySelector("#robot-bubble");
   const closeBtn = wrap.querySelector("#floating-ai-close");
   const clearBtn = wrap.querySelector("#floating-ai-clear");
+  const debugBtn = wrap.querySelector("#floating-debug-btn");
   const pointBtn = wrap.querySelector("#floating-point-btn");
   const wakeBtn = wrap.querySelector("#floating-wake-btn");
   const styleBtn = wrap.querySelector("#floating-style-btn");
@@ -1622,11 +1638,51 @@ export function initFloatingTutor(getProgress = null) {
     maxiVoice.stopSpeech();
   });
 
+  // Mode Debugger Maxi: deteksi bug JS / API secara real-time & beri tahu pengguna
+  let lastBugAlertAt = 0;
+  debugBtn?.addEventListener("click", () => {
+    const next = setDebugMode(!isDebugMode());
+    debugBtn.setAttribute("aria-pressed", String(next));
+    if (next) {
+      const existing = getBugLogs();
+      if (existing.length) {
+        showBubble(`Mode Debugger aktif! Ada ${existing.length} catatan error.`, 6500, "", {
+          label: "Analisis Bug",
+          onClick: () => {
+            openPanel();
+            send("Tolong analisis bug/error yang baru saja terdeteksi di website ini dan jelaskan cara memperbaikinya secara singkat.", false);
+          },
+        });
+      } else {
+        showBubble("Mode Debugger aktif! Kalau ada bug/error, aku langsung kasih tahu ya.", 4200);
+      }
+    } else {
+      showBubble("Mode Debugger dimatikan.", 2200);
+    }
+  });
+
+  onBugDetected((entry) => {
+    if (!isDebugMode() || wrap.hidden || isLoading) return;
+    const now = Date.now();
+    if (now - lastBugAlertAt < 5000) return;
+    lastBugAlertAt = now;
+
+    setMood("encourage", `Bug terdeteksi (${entry.type})`);
+    showBubble(`Eh, aku nemu bug (${entry.type}): ${entry.shortMsg}`, 9000, "", {
+      label: "Analisis Bug",
+      onClick: () => {
+        openPanel();
+        send(`Aku baru nemu bug (${entry.type}): "${entry.message}". Jelaskan penyebabnya dan cara memperbaikinya secara singkat!`, false);
+      },
+    });
+  });
+
   clearBtn.addEventListener("click", () => {
     maxiVoice.stopSpeech();
     if (maxiVoice.getState() === MAXI_STATES.THINKING) {
       maxiVoice.setState(MAXI_STATES.IDLE);
     }
+    clearBugLogs();
     floatingHistory.length = 0;
     msgList.innerHTML = `<div class="chat-msg assistant">Obrolan dibersihkan. Yuk ngobrol atau tanya apa aja!</div>`;
   });
@@ -1648,9 +1704,11 @@ export function initFloatingTutor(getProgress = null) {
     appendMsg("user", text);
     input.value = "";
 
-    const combinedScreen = pointedScreenContext
+    const baseScreen = pointedScreenContext
       ? `Halaman aktif: ${currentPageLabel}\n${pointedScreenContext}`
       : `Halaman aktif: ${currentPageLabel}`;
+    const bugCtx = isDebugMode() ? getCompactBugContext() : "";
+    const combinedScreen = bugCtx ? `${baseScreen}\n${bugCtx}` : baseScreen;
     const progressData = typeof getProgress === "function" ? getProgress() : null;
     const learningSummary = progressData ? getCompactLearningSummary(progressData) : "";
 
