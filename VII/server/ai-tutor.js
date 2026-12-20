@@ -304,8 +304,18 @@ export function createAiTutorHandler() {
         headersSent = true;
 
         let fullAnswer = "";
-        for await (const chunk of responseStream) {
+        const streamIterator = responseStream[Symbol.asyncIterator]();
+        const streamDeadline = Date.now() + AI_REQUEST_TIMEOUT_MS;
+        while (true) {
           if (clientAborted) break;
+          const remainingMs = streamDeadline - Date.now();
+          if (remainingMs <= 0) {
+            const err = new Error("Waktu tunggu jawaban AI habis.");
+            err.code = "TIMEOUT";
+            throw err;
+          }
+          const { value: chunk, done } = await withTimeout(streamIterator.next(), remainingMs);
+          if (done || clientAborted) break;
           const delta = chunk?.text || "";
           if (delta) {
             fullAnswer += delta;

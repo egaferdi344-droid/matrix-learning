@@ -129,75 +129,107 @@ export async function askTutorStream({
   learningSummary = "",
   onDelta,
 }) {
-  const response = await fetch("/api/ai-tutor", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      message,
-      moduleId,
-      history,
-      screenContext,
-      mode,
-      learningSummary,
-      stream: true,
-    }),
-  });
-
-  const ct = (response.headers?.get?.("content-type") || "").toLowerCase();
-  if (!response.ok) {
-    const errData = await response.json().catch(() => ({}));
-    throw new Error(errData.error || "Gagal menghubungi AI Tutor.");
-  }
-
-  if (!ct.includes("application/x-ndjson") || !response.body?.getReader) {
-    const data = await response.json().catch(() => ({}));
-    if (data.error) throw new Error(data.error);
-    const ans = data.answer || "";
-    if (ans) onDelta?.(ans, ans);
-    return ans;
-  }
-
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let lineBuf = "";
-  let fullText = "";
-
-  const processLine = (line) => {
-    const trimmed = line.trim();
-    if (!trimmed) return;
-    let evt;
-    try {
-      evt = JSON.parse(trimmed);
-    } catch {
-      return;
-    }
-    if (evt.type === "error") {
-      throw new Error(evt.error || "Kendala saat streaming jawaban AI.");
-    }
-    if (evt.type === "delta" && evt.text) {
-      fullText += evt.text;
-      onDelta?.(evt.text, fullText);
-    } else if (evt.type === "done" && typeof evt.answer === "string" && !fullText) {
-      fullText = evt.answer;
-      onDelta?.(fullText, fullText);
-    }
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  let idleTimer = null;
+  let timedOut = false;
+  const armTimeout = (ms = 26000) => {
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => {
+      timedOut = true;
+      try { controller?.abort(); } catch {}
+    }, ms);
   };
+  armTimeout(26000);
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    lineBuf += decoder.decode(value, { stream: true });
-    let nlIdx;
-    while ((nlIdx = lineBuf.indexOf("\n")) !== -1) {
-      const line = lineBuf.slice(0, nlIdx);
-      lineBuf = lineBuf.slice(nlIdx + 1);
-      processLine(line);
+  let response;
+  try {
+    response = await fetch("/api/ai-tutor", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        message,
+        moduleId,
+        history,
+        screenContext,
+        mode,
+        learningSummary,
+        stream: true,
+      }),
+      signal: controller?.signal,
+    });
+  } catch (err) {
+    clearTimeout(idleTimer);
+    if (timedOut || err?.name === "AbortError") {
+      throw new Error("Waktu tunggu jawaban AI habis. Coba kirim ulang pertanyaanmu ya.");
     }
+    throw err;
   }
-  lineBuf += decoder.decode();
-  if (lineBuf.trim()) processLine(lineBuf);
 
-  return fullText.trim() || "Maaf, aku belum berhasil menyusun jawaban. Coba tanyakan sekali lagi ya.";
+  try {
+    const ct = (response.headers?.get?.("content-type") || "").toLowerCase();
+    if (!response.ok) {
+      const errData = await response.json().catch(() => ({}));
+      throw new Error(errData.error || "Gagal menghubungi AI Tutor.");
+    }
+
+    if (!ct.includes("application/x-ndjson") || !response.body?.getReader) {
+      const data = await response.json().catch(() => ({}));
+      if (data.error) throw new Error(data.error);
+      const ans = data.answer || "";
+      if (ans) onDelta?.(ans, ans);
+      return ans;
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let lineBuf = "";
+    let fullText = "";
+
+    const processLine = (line) => {
+      const trimmed = line.trim();
+      if (!trimmed) return;
+      let evt;
+      try {
+        evt = JSON.parse(trimmed);
+      } catch {
+        return;
+      }
+      if (evt.type === "error") {
+        throw new Error(evt.error || "Kendala saat streaming jawaban AI.");
+      }
+      if (evt.type === "delta" && evt.text) {
+        fullText += evt.text;
+        onDelta?.(evt.text, fullText);
+      } else if (evt.type === "done" && typeof evt.answer === "string" && !fullText) {
+        fullText = evt.answer;
+        onDelta?.(fullText, fullText);
+      }
+    };
+
+    while (true) {
+      armTimeout(20000);
+      const { done, value } = await reader.read();
+      if (done) break;
+      lineBuf += decoder.decode(value, { stream: true });
+      let nlIdx;
+      while ((nlIdx = lineBuf.indexOf("\n")) !== -1) {
+        const line = lineBuf.slice(0, nlIdx);
+        lineBuf = lineBuf.slice(nlIdx + 1);
+        processLine(line);
+      }
+    }
+    lineBuf += decoder.decode();
+    if (lineBuf.trim()) processLine(lineBuf);
+
+    return fullText.trim() || "Maaf, aku belum berhasil menyusun jawaban. Coba tanyakan sekali lagi ya.";
+  } catch (err) {
+    if (timedOut || err?.name === "AbortError") {
+      throw new Error("Koneksi jawaban AI terhenti di tengah jalan. Coba tanya sekali lagi ya.");
+    }
+    throw err;
+  } finally {
+    clearTimeout(idleTimer);
+  }
 }
 
 /**
@@ -691,6 +723,10 @@ export function renderAiTutorPage(container, progress = null) {
           speechPipeline.pushText(ttsSentenceBuf.trim());
         }
         speechPipeline.finishInput();
+        // Jika teks sudah tampil tetapi audio masih disiapkan, jangan biarkan status tampak macet di "berpikir"
+        if (maxiVoice.getState() === MAXI_STATES.THINKING) {
+          setMood("happy", "Menyiapkan suara...");
+        }
       } else {
         maxiVoice.setState(MAXI_STATES.IDLE);
       }
@@ -835,6 +871,7 @@ export function renderAiTutorPage(container, progress = null) {
   input.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
+      maxiVoice.unlockAudio?.();
       submitMessage(input.value, false);
     }
   });
@@ -1580,6 +1617,9 @@ export function initFloatingTutor(getProgress = null) {
 
   clearBtn.addEventListener("click", () => {
     maxiVoice.stopSpeech();
+    if (maxiVoice.getState() === MAXI_STATES.THINKING) {
+      maxiVoice.setState(MAXI_STATES.IDLE);
+    }
     floatingHistory.length = 0;
     msgList.innerHTML = `<div class="chat-msg assistant">Obrolan dibersihkan. Yuk ngobrol atau tanya apa aja!</div>`;
   });
@@ -1687,6 +1727,10 @@ export function initFloatingTutor(getProgress = null) {
           speechPipeline.pushText(ttsSentenceBuf.trim());
         }
         speechPipeline.finishInput();
+        // Jika teks sudah tampil tetapi audio masih disiapkan, jangan biarkan status tampak macet di "berpikir"
+        if (maxiVoice.getState() === MAXI_STATES.THINKING) {
+          setMood("happy", "Menyiapkan suara...");
+        }
       } else {
         maxiVoice.setState(MAXI_STATES.IDLE);
       }
@@ -1734,6 +1778,7 @@ export function initFloatingTutor(getProgress = null) {
   input.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
+      maxiVoice.unlockAudio?.();
       send(input.value, false);
     }
   });

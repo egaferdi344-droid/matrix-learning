@@ -826,10 +826,13 @@ export function createMaxiVoiceSession({
     let finished = false;
     let startedOnce = false;
     let inputClosed = false;
+    let startWatchdogTimer = null;
 
     const finish = () => {
       if (finished || seq !== speechSeq) return;
       finished = true;
+      clearTimeout(startWatchdogTimer);
+      startWatchdogTimer = null;
       cleanupAudio();
       const cb = pendingEndCb;
       pendingEndCb = null;
@@ -943,18 +946,37 @@ export function createMaxiVoiceSession({
     const INITIAL_PREBUFFER_BYTES = 10560;
     const COALESCE_CHUNK_BYTES = 6720;
 
-    const fetchTtsResponse = async (chunkText, attempt = 1) => {
-      const res = await fetchFn("/api/tts", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          text: chunkText.slice(0, 750),
-          voice: prefs.geminiVoice || "Puck",
-          style: prefs.voiceStyle || "ceria",
-          stream: true,
-        }),
-        signal: controller?.signal,
+    const raceWithTimeout = (promise, ms, label = "Timeout") =>
+      new Promise((resolve, reject) => {
+        const t = setTimeout(() => reject(new Error(label)), ms);
+        Promise.resolve(promise).then(
+          (v) => {
+            clearTimeout(t);
+            resolve(v);
+          },
+          (e) => {
+            clearTimeout(t);
+            reject(e);
+          }
+        );
       });
+
+    const fetchTtsResponse = async (chunkText, attempt = 1) => {
+      const res = await raceWithTimeout(
+        fetchFn("/api/tts", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            text: chunkText.slice(0, 750),
+            voice: prefs.geminiVoice || "Puck",
+            style: prefs.voiceStyle || "ceria",
+            stream: true,
+          }),
+          signal: controller?.signal,
+        }),
+        14000,
+        "Suara Gemini timeout"
+      );
       if (!res.ok) {
         const errJson = await res.json().catch(() => ({}));
         if ((res.status === 429 || res.status >= 500) && attempt < 2 && seq === speechSeq) {
@@ -1004,6 +1026,8 @@ export function createMaxiVoiceSession({
 
       if (!startedOnce) {
         startedOnce = true;
+        clearTimeout(startWatchdogTimer);
+        startWatchdogTimer = null;
         setState(MAXI_STATES.SPEAKING);
         onStart?.();
       }
@@ -1112,7 +1136,13 @@ export function createMaxiVoiceSession({
           const ct = (res.headers?.get?.("content-type") || "").toLowerCase();
           if (ct.includes("audio/l16") && res.body?.getReader && ctx) {
             if (ctx.state === "suspended") {
-              try { await ctx.resume(); } catch {}
+              // Batasi waktu resume agar AudioContext yang diblokir browser tidak membekukan Maxi di status berpikir
+              try {
+                await Promise.race([
+                  ctx.resume(),
+                  new Promise((r) => setTimeout(r, 350)),
+                ]);
+              } catch {}
             }
             const reader = res.body.getReader();
             let pendingChunks = [];
@@ -1142,7 +1172,11 @@ export function createMaxiVoiceSession({
             };
 
             while (true) {
-              const { done, value } = await reader.read();
+              const { done, value } = await raceWithTimeout(
+                reader.read(),
+                10000,
+                "Aliran audio terputus"
+              );
               if (seq !== speechSeq) {
                 try { reader.cancel(); } catch {}
                 return;
@@ -1247,6 +1281,15 @@ export function createMaxiVoiceSession({
         if (items.length === 0) {
           finish();
           return;
+        }
+        // Watchdog startup: jika teks sudah selesai tapi audio tak kunjung mulai dalam 12 detik, pulihkan status agar Maxi tidak pernah macet di "berpikir"
+        if (!startedOnce && !startWatchdogTimer) {
+          startWatchdogTimer = setTimeout(() => {
+            if (seq === speechSeq && !startedOnce) {
+              lastTtsDebugStatus = { mode: "gemini-error", detail: "Suara terlalu lama merespons" };
+              finish();
+            }
+          }, 12000);
         }
         checkAllAudioFinished();
       },
