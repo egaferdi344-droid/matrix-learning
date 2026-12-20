@@ -359,6 +359,7 @@ export function getVoicePrefs() {
     autoSpeak: true,
     proactiveVoice: false, // Default OFF: bubble visual saja agar Maxi tidak tiba-tiba bicara sendiri
     wakeModeEnabled: false, // Default OFF: diaktifkan eksplisit oleh pengguna
+    allowBrowserFallback: false, // Default OFF: jangan tiba-tiba berubah jadi suara Google browser saat Gemini lambat/sibuk
     ttsEngine: "gemini", // "gemini" (suara cowok Gemini TTS) | "browser" (Web Speech API)
     geminiVoice: "Puck",
     voiceName: "",
@@ -376,6 +377,7 @@ export function getVoicePrefs() {
         autoSpeak: typeof p.autoSpeak === "boolean" ? p.autoSpeak : defaults.autoSpeak,
         proactiveVoice: Boolean(p.proactiveVoice),
         wakeModeEnabled: Boolean(p.wakeModeEnabled),
+        allowBrowserFallback: Boolean(p.allowBrowserFallback),
         ttsEngine: p.ttsEngine === "browser" ? "browser" : "gemini",
         geminiVoice: validGemini ? p.geminiVoice : "Puck",
         voiceName: typeof p.voiceName === "string" ? p.voiceName : "",
@@ -894,22 +896,31 @@ export function createMaxiVoiceSession({
 
       let startedOnce = false;
 
-      fetchFn("/api/tts", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          text: spoken.slice(0, 1400),
-          voice: prefs.geminiVoice || "Puck",
-          style: prefs.voiceStyle || "ceria",
-          stream: true,
-        }),
-        signal: controller?.signal,
-      })
-        .then(async (res) => {
-          if (!res.ok) {
-            const errJson = await res.json().catch(() => ({}));
-            throw new Error(errJson.error || `TTS HTTP ${res.status}`);
+      const runGeminiTts = async (attempt = 1) => {
+        const res = await fetchFn("/api/tts", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            text: spoken.slice(0, 1400),
+            voice: prefs.geminiVoice || "Puck",
+            style: prefs.voiceStyle || "ceria",
+            stream: true,
+          }),
+          signal: controller?.signal,
+        });
+        if (!res.ok) {
+          const errJson = await res.json().catch(() => ({}));
+          if ((res.status === 429 || res.status >= 500) && attempt < 2 && seq === speechSeq) {
+            await new Promise((r) => setTimeout(r, 500));
+            if (seq === speechSeq) return runGeminiTts(attempt + 1);
           }
+          throw new Error(errJson.error || `TTS HTTP ${res.status}`);
+        }
+        return res;
+      };
+
+      runGeminiTts(1)
+        .then(async (res) => {
           if (seq !== speechSeq) return;
           lastTtsDebugStatus = {
             mode: "gemini",
@@ -1016,7 +1027,7 @@ export function createMaxiVoiceSession({
           audio.onended = () => finish();
           audio.onerror = () => {
             cleanupAudio();
-            if (!startedOnce) speakWithBrowserSynth();
+            if (!startedOnce && getVoicePrefs().allowBrowserFallback) speakWithBrowserSynth();
             else finish();
           };
 
@@ -1025,7 +1036,7 @@ export function createMaxiVoiceSession({
             playPromise.catch(() => {
               if (seq !== speechSeq) return;
               cleanupAudio();
-              if (!startedOnce) speakWithBrowserSynth();
+              if (!startedOnce && getVoicePrefs().allowBrowserFallback) speakWithBrowserSynth();
               else finish();
             });
           }
@@ -1033,11 +1044,17 @@ export function createMaxiVoiceSession({
         .catch((err) => {
           if (seq !== speechSeq) return;
           const msg = err?.message || "Endpoint /api/tts gagal dihubungi";
-          lastTtsDebugStatus = { mode: "browser-fallback", detail: msg };
-          console.warn("[Maxi TTS] Fallback ke suara browser:", msg);
-          cleanupAudio();
-          if (!startedOnce) speakWithBrowserSynth();
-          else finish();
+          if (getVoicePrefs().allowBrowserFallback) {
+            lastTtsDebugStatus = { mode: "browser-fallback", detail: msg };
+            console.warn("[Maxi TTS] Fallback ke suara browser:", msg);
+            cleanupAudio();
+            if (!startedOnce) speakWithBrowserSynth();
+            else finish();
+          } else {
+            lastTtsDebugStatus = { mode: "gemini-error", detail: msg };
+            console.warn("[Maxi TTS] Suara Gemini belum berhasil:", msg);
+            finish();
+          }
         });
 
       return true;

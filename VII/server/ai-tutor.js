@@ -11,7 +11,7 @@ import { getRelevantLearningContext } from "../data/ai-context.js";
 const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
 const DEFAULT_GEMINI_TTS_MODEL = "gemini-3.8-flash-lite-tts";
 const AI_REQUEST_TIMEOUT_MS = 25000;
-const TTS_REQUEST_TIMEOUT_MS = 10000;
+const TTS_REQUEST_TIMEOUT_MS = 25000;
 
 export const ALLOWED_GEMINI_VOICES = new Set([
   "Puck",

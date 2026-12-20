@@ -207,6 +207,10 @@ export function renderAiTutorPage(container, progress = null) {
             <input type="checkbox" id="tutor-proactive-voice-check" ${prefs.proactiveVoice ? "checked" : ""} />
             <span>Izinkan suara proaktif Maxi saat muncul notifikasi belajar (default: mati)</span>
           </label>
+          <label class="voice-check-label">
+            <input type="checkbox" id="tutor-fallback-browser-check" ${prefs.allowBrowserFallback ? "checked" : ""} />
+            <span>Izinkan fallback ke suara browser bila Gemini TTS sibuk/offline (default: mati)</span>
+          </label>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
           <button type="button" class="btn btn-secondary btn-sm" id="tutor-test-voice-btn">${ICONS.volumeOn}<span>Uji Suara</span></button>
@@ -298,6 +302,7 @@ export function renderAiTutorPage(container, progress = null) {
   const rateVal = container.querySelector("#tutor-rate-val");
   const summaryBadge = container.querySelector("#tutor-voice-summary-badge");
   const proactiveCheck = container.querySelector("#tutor-proactive-voice-check");
+  const fallbackBrowserCheck = container.querySelector("#tutor-fallback-browser-check");
   const testVoiceBtn = container.querySelector("#tutor-test-voice-btn");
   const settingsStopBtn = container.querySelector("#tutor-settings-stop-btn");
 
@@ -413,10 +418,18 @@ export function renderAiTutorPage(container, progress = null) {
       micBtn.classList.toggle("recording", Boolean(isLiveMic));
       micBtn.querySelector("span").textContent = isLiveMic ? "Mic Aktif" : "Bicara";
     } else if (isLiveMic) {
+      const dbg = maxiVoice.getTtsDebugStatus?.();
+      if (voiceNote && dbg?.mode === "gemini-error") {
+        voiceNote.textContent = `Suara Gemini belum bisa diputar (${dbg.detail}). Teks tetap muncul, klik Bacakan untuk coba ulang.`;
+      }
       setRobotMood("listening", "Mic aktif — silakan lanjut bicara!", "Langsung ucapkan pertanyaan berikutnya, atau klik Mic Aktif untuk berhenti.");
       micBtn.classList.add("recording");
       micBtn.querySelector("span").textContent = "Mic Aktif";
     } else {
+      const dbg = maxiVoice.getTtsDebugStatus?.();
+      if (voiceNote && dbg?.mode === "gemini-error") {
+        voiceNote.textContent = `Suara Gemini belum bisa diputar (${dbg.detail}). Teks tetap muncul, klik Bacakan untuk coba ulang.`;
+      }
       setRobotMood("happy", "Maxi siap menemani belajar!", "Pilih mode, lalu klik Bicara atau ketik pertanyaanmu di bawah.");
       micBtn.classList.remove("recording");
       micBtn.querySelector("span").textContent = "Bicara";
@@ -640,6 +653,10 @@ export function renderAiTutorPage(container, progress = null) {
 
   proactiveCheck.addEventListener("change", () => {
     saveVoicePrefs({ proactiveVoice: proactiveCheck.checked });
+  });
+
+  fallbackBrowserCheck?.addEventListener("change", () => {
+    saveVoicePrefs({ allowBrowserFallback: fallbackBrowserCheck.checked });
   });
 
   testVoiceBtn.addEventListener("click", () => {
@@ -1331,24 +1348,25 @@ export function initFloatingTutor(getProgress = null) {
         const wakeMatch = transcript.match(/\b(?:hai\s+|halo\s+|hey\s+|oi\s+)?(?:maxi|maksi|maxy)\b[\s,.:!?]*(.*)$/i);
         if (wakeMatch) {
           const rest = (wakeMatch[1] || "").trim();
-          convoActiveUntil = Date.now() + 45000;
+          convoActiveUntil = Date.now() + 90000;
           if (rest.length >= 2) {
-            wakeAwaitQuestion = false;
-            openPanel();
+            // Biarkan panel tetap pada kondisi yang dipilih user (jangan buka paksa jendela AI Tutor)
             send(rest, true);
           } else {
-            wakeAwaitQuestion = true;
-            showBubble("Iya, ada apa nih? Langsung tanya aja!", 4500);
+            showBubble("Iya, ada apa nih? Langsung tanya aja!", 5000);
             if (getVoicePrefs().autoSpeak && isSpeechOutputSupported()) {
-              maxiVoice.speak("Iya, ada apa nih? Langsung tanya aja!");
+              maxiVoice.speak("Iya, ada apa nih? Langsung tanya aja!", {
+                onEnd: () => {
+                  convoActiveUntil = Date.now() + 90000;
+                },
+              });
             }
           }
           return;
         }
-        // Saat panel obrolan sedang terbuka dan Wake Mode aktif, lanjutkan obrolan tanpa harus menyebut "Maxi" di tiap kalimat
-        if ((!panel.hidden || (wakeAwaitQuestion && Date.now() < convoActiveUntil)) && transcript.length >= 2) {
-          wakeAwaitQuestion = false;
-          openPanel();
+        // Selama panel terbuka ATAU jendela obrolan aktif (90 detik rolling setelah dipanggil/dijawab), lanjutkan respons untuk pertanyaan ke-2, ke-3, dst. tanpa perlu sebut "Maxi"
+        if ((!panel.hidden || Date.now() < convoActiveUntil) && transcript.length >= 2) {
+          convoActiveUntil = Date.now() + 90000;
           send(transcript, true);
         }
       },
@@ -1446,9 +1464,14 @@ export function initFloatingTutor(getProgress = null) {
       floatingHistory.push({ role: "user", text }, { role: "assistant", text: answer });
       if (floatingHistory.length > 10) floatingHistory.splice(0, floatingHistory.length - 10);
 
-      convoActiveUntil = Date.now() + 45000;
+      convoActiveUntil = Date.now() + 90000;
       if ((getVoicePrefs().autoSpeak || fromVoice) && isSpeechOutputSupported()) {
-        bubbleEl.hidden = true;
+        if (panel.hidden) {
+          const snippet = answer.replace(/\[NAV:[^\]]+\]/g, "").trim();
+          showBubble(snippet.length > 90 ? `${snippet.slice(0, 90)}...` : snippet, 7000);
+        } else {
+          bubbleEl.hidden = true;
+        }
         let revealed = false;
         let safetyTimer = null;
         const reveal = () => {
@@ -1458,10 +1481,17 @@ export function initFloatingTutor(getProgress = null) {
           loadingEl.remove();
           appendMsg("assistant", answer);
         };
-        safetyTimer = setTimeout(reveal, 1400);
+        safetyTimer = setTimeout(reveal, 1600);
         maxiVoice.speak(answer, {
           onStart: reveal,
-          onEnd: reveal,
+          onEnd: () => {
+            reveal();
+            // Perpanjang jendela obrolan 90 detik setelah Maxi selesai menjawab agar pertanyaan ke-3, ke-4, dst. tetap nyaut!
+            convoActiveUntil = Date.now() + 90000;
+            if (maxiVoice.getTtsDebugStatus?.()?.mode === "gemini-error") {
+              showBubble("Suara Gemini lagi sibuk, cek teks di obrolan ya.", 4000);
+            }
+          },
         });
       } else {
         loadingEl.remove();
